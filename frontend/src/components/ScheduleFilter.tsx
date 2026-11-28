@@ -51,7 +51,7 @@ function ScheduleFilter({ swimmers, selectedSwimmer, onSelect }: ScheduleFilterP
     setHighlighted(0)
   }
 
-  // Arrow keys move through the list, Enter picks, Escape clears the box
+  // Arrow keys move through the list, Enter or Tab picks, Escape clears the box
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'ArrowDown' && matches.length > 0) {
       event.preventDefault() // don't move the cursor to the end of the text
@@ -59,7 +59,10 @@ function ScheduleFilter({ swimmers, selectedSwimmer, onSelect }: ScheduleFilterP
     } else if (event.key === 'ArrowUp' && matches.length > 0) {
       event.preventDefault()
       setHighlighted((i) => (i - 1 + matches.length) % matches.length)
-    } else if (event.key === 'Enter' && matches.length > 0) {
+    } else if ((event.key === 'Enter' || event.key === 'Tab') && matches.length > 0) {
+      // Tab normally moves focus to the next element. Only stop that when there's
+      // a name to pick; with an empty box or no matches, Tab works as usual.
+      event.preventDefault()
       pick(matches[Math.min(highlighted, matches.length - 1)])
     } else if (event.key === 'Escape') {
       setSearch('')
