@@ -61,6 +61,13 @@ class Swimmer(Base):
     assignments: Mapped[list["Assignment"]] = relationship(
         back_populates="swimmer", cascade="all, delete-orphan", passive_deletes=True)
 
+    def __init__(self, **kwargs):
+        # default=list above only runs when the row is INSERTed into the database.
+        # Until then an unsaved Swimmer would have tags=None, so give it an empty
+        # list right away too. (A new list each time, so swimmers never share one.)
+        kwargs.setdefault("tags", [])
+        super().__init__(**kwargs)
+
 
 class Practice(Base):
     __tablename__ = "practices"

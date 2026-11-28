@@ -1,16 +1,46 @@
 import pytest
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
 from app import auth
+from app import models  # noqa: F401  (importing it registers the tables on Base)
+from app.db import Base, get_db, make_engine
 from app.main import app
-from app.storage import swimmers, practices, assignments, lanes, lane_titles
+
 
 @pytest.fixture(autouse=True)
-def clear_storage():
-    swimmers.clear()
-    practices.clear()
-    assignments.clear()
-    lanes.clear()
-    lane_titles.clear()
+def db() -> Session:
+    """Every test gets its own brand-new, empty database, so no test can see
+    another's data, and swim.db is never touched.
+
+    "sqlite://" (no file name) is an in-memory database. Normally each
+    connection to it would get a *different* empty database, so StaticPool
+    makes everything share one connection: the routes (through get_db) and
+    the test itself (through the session this fixture yields) see the same data.
+    """
+    engine = make_engine("sqlite://", poolclass=StaticPool)
+    Base.metadata.create_all(engine)   # CREATE TABLE for every class in models.py
+    TestSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    # Routes ask for get_db; hand them a session on the test database instead
+    def get_test_db():
+        with TestSession() as session:
+            yield session
+    app.dependency_overrides[get_db] = get_test_db
+
+    # The test can also use this session to look in the database directly
+    with TestSession() as session:
+        yield session
+
+    app.dependency_overrides.pop(get_db, None)
+    engine.dispose()   # closes the connection, which throws the in-memory database away
+
+
+@pytest.fixture(autouse=True)
+def clear_login_sessions():
+    # Login sessions are still kept in memory (not in the database)
     auth.sessions.clear()
+
 
 @pytest.fixture(autouse=True)
 def logged_in_as_admin(request):
@@ -23,4 +53,5 @@ def logged_in_as_admin(request):
         return
     app.dependency_overrides[auth.require_admin] = lambda: "test-admin"
     yield
-    app.dependency_overrides.clear()
+    # pop just this override, so the test database's override is left alone
+    app.dependency_overrides.pop(auth.require_admin, None)

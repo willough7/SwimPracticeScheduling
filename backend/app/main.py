@@ -1,9 +1,14 @@
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, UploadFile
+from contextlib import asynccontextmanager
 from datetime import date
+
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from app.schemas import (SwimmerCreate, SwimmerOut, PracticeCreate, PracticeOut, PracticeConflictsOut,
                          LaneUpdate, LanePlacementOut, LoginRequest, AdminOut,
                          AdminCreate, PasswordChange, AdminAccountOut, LaneTitleData)
-from app.storage import swimmers, _ids, practices, _practice_ids, assignments, lanes, lane_titles
+from app.db import Base, engine, get_db
 from app.models import Swimmer, Practice, Day, Assignment, LaneTitle
 from app.ics_parser import parse_calendar, monday_of
 from app.conflicts import get_swimmers_status_for_practice
@@ -11,7 +16,16 @@ from app.export import build_week_workbook
 from app import admin_accounts
 from app.auth import current_admin, require_admin, start_session, end_session, end_sessions_for
 
-app = FastAPI(title="Swim Practice Scheduler")
+
+# Code before `yield` runs once when the server starts, code after it when it stops.
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Create any tables that don't exist yet (it leaves existing ones and their
+    # data alone). Alembic migrations will take over this job later.
+    Base.metadata.create_all(engine)
+    yield
+
+app = FastAPI(title="Swim Practice Scheduler", lifespan=lifespan)
 
 def swimmer_to_swimmerout(swimmer: Swimmer) -> SwimmerOut:
     return SwimmerOut(
@@ -22,6 +36,34 @@ def swimmer_to_swimmerout(swimmer: Swimmer) -> SwimmerOut:
         swimmer_id=swimmer.swimmer_id,
         has_schedule=swimmer.ics_data is not None
         )
+
+# Every route that touches data takes `db: Session = Depends(get_db)`: one
+# database session for this request. Changes are only saved by db.commit().
+
+def find_swimmer(db: Session, swimmer_id: int) -> Swimmer:
+    """The swimmer, or a 404 if there isn't one with that id."""
+    swimmer = db.get(Swimmer, swimmer_id)   # looks a row up by its primary key
+    if (swimmer is None):
+        raise HTTPException(status_code=404, detail="Swimmer not found")
+    return swimmer
+
+def find_practice(db: Session, practice_id: int) -> Practice:
+    """The practice, or a 404 if there isn't one with that id."""
+    practice = db.get(Practice, practice_id)
+    if (practice is None):
+        raise HTTPException(status_code=404, detail="Practice not found")
+    return practice
+
+def find_assignment(db: Session, practice_id: int, swimmer_id: int) -> Assignment:
+    """The assignment, or the right 404: missing practice, missing swimmer,
+    or both exist but the swimmer isn't assigned to that practice."""
+    find_practice(db, practice_id)
+    find_swimmer(db, swimmer_id)
+    # Assignment has a two-column primary key, so get() takes both parts
+    assignment = db.get(Assignment, {"swimmer_id": swimmer_id, "practice_id": practice_id})
+    if (assignment is None):
+        raise HTTPException(status_code=404, detail="Swimmer is not assigned to this practice")
+    return assignment
 
 
 # ---------- Admin login ----------
@@ -103,116 +145,102 @@ def health():
     return {"status": "ok"}
 
 @app.post("/swimmers", status_code=201, response_model=SwimmerOut, dependencies=[Depends(require_admin)])
-def create_swimmer(data: SwimmerCreate):
-    new_id = next(_ids)
-    swimmer = Swimmer(swimmer_id=new_id, **data.model_dump())
-    swimmers[new_id] = swimmer
+def create_swimmer(data: SwimmerCreate, db: Session = Depends(get_db)):
+    swimmer = Swimmer(first_name=data.first_name, last_name=data.last_name,
+                      weights_group=data.weights_group, tags=sorted(data.tags))
+    db.add(swimmer)
+    db.commit()   # the INSERT happens here, and the database gives the swimmer its id
     return swimmer_to_swimmerout(swimmer)
 
 @app.get("/swimmers", response_model=list[SwimmerOut])
-def get_swimmers():
-    return [swimmer_to_swimmerout(s) for s in swimmers.values()]
+def get_swimmers(db: Session = Depends(get_db)):
+    # select(...) builds the query; db.scalars(...) runs it and gives back Swimmer objects
+    all_swimmers = db.scalars(select(Swimmer).order_by(Swimmer.swimmer_id))
+    return [swimmer_to_swimmerout(s) for s in all_swimmers]
 
 @app.get("/swimmers/{swimmer_id}", response_model=SwimmerOut)
-def get_swimmer(swimmer_id: int):
-    swimmer = swimmers.get(swimmer_id)
-    if swimmer is None:
-        raise HTTPException(status_code=404, detail="Swimmer not found")
-    return swimmer_to_swimmerout(swimmer)
+def get_swimmer(swimmer_id: int, db: Session = Depends(get_db)):
+    return swimmer_to_swimmerout(find_swimmer(db, swimmer_id))
 
 # PUT replaces the swimmer's details with the ones sent. The id stays the same,
 # so their assignments still point at them, and their uploaded calendar is kept
 # (calendars are changed through PUT /swimmers/{swimmer_id}/schedule instead).
 @app.put("/swimmers/{swimmer_id}", response_model=SwimmerOut, dependencies=[Depends(require_admin)])
-def update_swimmer(swimmer_id: int, data: SwimmerCreate):
-    swimmer = swimmers.get(swimmer_id)
-    if(swimmer is None):
-        raise HTTPException(status_code=404, detail="Swimmer not found")
+def update_swimmer(swimmer_id: int, data: SwimmerCreate, db: Session = Depends(get_db)):
+    swimmer = find_swimmer(db, swimmer_id)
 
     swimmer.first_name = data.first_name
     swimmer.last_name = data.last_name
     swimmer.weights_group = data.weights_group
-    swimmer.tags = data.tags
+    # A new list, not changed in place: SQLAlchemy only notices a JSON
+    # column changed when the attribute is given a new value
+    swimmer.tags = sorted(data.tags)
+    db.commit()   # SQLAlchemy noticed which attributes changed, and UPDATEs just those
 
     return swimmer_to_swimmerout(swimmer)
 
 @app.delete("/swimmers/{swimmer_id}", status_code=204, dependencies=[Depends(require_admin)])
-def delete_swimmer(swimmer_id: int):
-    if swimmers.get(swimmer_id) is None:
-        raise HTTPException(status_code=404, detail="Swimmer not found")
-    swimmers.pop(swimmer_id)
-    # Remove this swimmer's assignments (and their lane spots) too, so none point at a swimmer that no longer exists.
-    removed = {a for a in assignments if a.swimmer_id == swimmer_id}
-    assignments.difference_update(removed)
-    for assignment in removed:
-        lanes.pop(assignment, None)
+def delete_swimmer(swimmer_id: int, db: Session = Depends(get_db)):
+    db.delete(find_swimmer(db, swimmer_id))
+    # Their assignments (and lane spots) go too: ON DELETE CASCADE in the database
+    db.commit()
 
 @app.put("/swimmers/{swimmer_id}/schedule", response_model=SwimmerOut)
-async def upload_schedule(swimmer_id: int, file: UploadFile):
-    swimmer = swimmers.get(swimmer_id)
-    if(swimmer is None):
-        raise HTTPException(status_code=404, detail="Swimmer not found")
+async def upload_schedule(swimmer_id: int, file: UploadFile, db: Session = Depends(get_db)):
+    swimmer = find_swimmer(db, swimmer_id)
 
     ics = await file.read()
 
     try:
-        parsed_ics = parse_calendar(ics)
+        parse_calendar(ics)   # only to check it's a real calendar; the raw bytes are what's saved
     except ValueError:
         raise HTTPException(status_code=400, detail="File is not a valid .ics calendar")
 
     swimmer.ics_data = ics
+    db.commit()
 
     return swimmer_to_swimmerout(swimmer)
 
 @app.post("/practices", status_code=201, response_model=PracticeOut, dependencies=[Depends(require_admin)])
-def create_practice(data: PracticeCreate):
-    new_id = next(_practice_ids)
-    practice = Practice(practice_id=new_id, **data.model_dump())
-    practices[new_id] = practice
+def create_practice(data: PracticeCreate, db: Session = Depends(get_db)):
+    practice = Practice(**data.model_dump())
+    db.add(practice)
+    db.commit()
     return practice
 
 @app.get("/practices", response_model=list[PracticeOut])
-def get_practices(day: Day | None = None):
-    if day is None:
-        return list(practices.values())
-    return [practice for practice in practices.values() if practice.day == day]
+def get_practices(day: Day | None = None, db: Session = Depends(get_db)):
+    query = select(Practice).order_by(Practice.practice_id)
+    if (day is not None):
+        query = query.where(Practice.day == day)   # becomes WHERE day = 'MONDAY' in SQL
+    return db.scalars(query).all()
 
 @app.get("/practices/{practice_id}", response_model=PracticeOut)
-def get_practice(practice_id: int):
-    if practices.get(practice_id) is None:
-        raise HTTPException(status_code=404, detail="Practice not found")
-    return practices.get(practice_id)
+def get_practice(practice_id: int, db: Session = Depends(get_db)):
+    return find_practice(db, practice_id)
 
 # PUT replaces every field of the practice. The id stays the same, so its
 # swimmer assignments carry over to the new day and times.
 @app.put("/practices/{practice_id}", response_model=PracticeOut, dependencies=[Depends(require_admin)])
-def update_practice(practice_id: int, data: PracticeCreate):
-    if(practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
-
-    practice = Practice(practice_id=practice_id, **data.model_dump())
-    practices[practice_id] = practice
+def update_practice(practice_id: int, data: PracticeCreate, db: Session = Depends(get_db)):
+    practice = find_practice(db, practice_id)
+    for field, value in data.model_dump().items():
+        setattr(practice, field, value)   # practice.day = ..., practice.start_time = ..., ...
+    db.commit()
     return practice
 
 @app.delete("/practices/{practice_id}", status_code=204, dependencies=[Depends(require_admin)])
-def delete_practice(practice_id: int):
-    if practices.get(practice_id) is None:
-        raise HTTPException(status_code=404, detail="Practice not found")
-    practices.pop(practice_id)
-    # Remove this practice's assignments (and their lane spots) too, so none point at a practice that no longer exists.
-    removed = {a for a in assignments if a.practice_id == practice_id}
-    assignments.difference_update(removed)
-    for assignment in removed:
-        lanes.pop(assignment, None)
-    lane_titles.pop(practice_id, None)
+def delete_practice(practice_id: int, db: Session = Depends(get_db)):
+    db.delete(find_practice(db, practice_id))
+    # Its assignments, lane spots, and lane titles go too: ON DELETE CASCADE
+    db.commit()
 
 @app.get("/practices/{practice_id}/conflicts", response_model=PracticeConflictsOut)
-def get_practice_conflicts(practice_id: int, week: date):
-    practice = practices.get(practice_id)
-    if (practice is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
+def get_practice_conflicts(practice_id: int, week: date, db: Session = Depends(get_db)):
+    practice = find_practice(db, practice_id)
+    all_swimmers = db.scalars(select(Swimmer).order_by(Swimmer.swimmer_id)).all()
 
-    result = get_swimmers_status_for_practice(practice=practice, day=week, swimmers=swimmers.values())
+    result = get_swimmers_status_for_practice(practice=practice, day=week, swimmers=all_swimmers)
     return PracticeConflictsOut(
         practice_id=practice_id,
         week_start=monday_of(week),
@@ -226,50 +254,48 @@ def get_practice_conflicts(practice_id: int, week: date):
 # No conflict check on purpose: an admin can assign anyone,
 # the gray-out in the UI is only a warning.
 @app.put("/practices/{practice_id}/swimmers/{swimmer_id}", status_code=204, dependencies=[Depends(require_admin)])
-def make_practice_assignment(practice_id: int, swimmer_id: int):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
-    if (swimmers.get(swimmer_id) is None):
-        raise HTTPException(status_code=404, detail="Swimmer not found")
-    
-    assignments.add(Assignment(swimmer_id=swimmer_id, practice_id=practice_id))
+def make_practice_assignment(practice_id: int, swimmer_id: int, db: Session = Depends(get_db)):
+    find_practice(db, practice_id)
+    find_swimmer(db, swimmer_id)
+
+    # Assigning twice is fine (PUT can be repeated): only add the row if it isn't
+    # there yet. Adding it again would break the two-column primary key.
+    if (db.get(Assignment, {"swimmer_id": swimmer_id, "practice_id": practice_id}) is None):
+        db.add(Assignment(swimmer_id=swimmer_id, practice_id=practice_id))
+        db.commit()
 
 
 @app.get("/practices/{practice_id}/swimmers", response_model=list[SwimmerOut])
-def get_practice_swimmers(practice_id: int):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
+def get_practice_swimmers(practice_id: int, db: Session = Depends(get_db)):
+    find_practice(db, practice_id)
 
-    assigned = [swimmers[a.swimmer_id] for a in assignments if a.practice_id == practice_id]
-    assigned.sort(key=lambda swimmer: swimmer.swimmer_id)
-
+    # JOIN: the swimmers that have an assignment row for this practice
+    assigned = db.scalars(
+        select(Swimmer)
+        .join(Assignment)
+        .where(Assignment.practice_id == practice_id)
+        .order_by(Swimmer.swimmer_id)
+    )
     return [swimmer_to_swimmerout(swimmer) for swimmer in assigned]
 
 
 @app.delete("/practices/{practice_id}/swimmers/{swimmer_id}", status_code=204, dependencies=[Depends(require_admin)])
-def remove_practice_assignment(practice_id: int, swimmer_id: int):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
-    if (swimmers.get(swimmer_id) is None):
-        raise HTTPException(status_code=404, detail="Swimmer not found")
-
-    assignment = Assignment(swimmer_id=swimmer_id, practice_id=practice_id)
-    if (assignment not in assignments):
-        raise HTTPException(status_code=404, detail="Swimmer is not assigned to this practice")
-
-    assignments.remove(assignment)
-    lanes.pop(assignment, None)   # an unassigned swimmer can't keep a lane
+def remove_practice_assignment(practice_id: int, swimmer_id: int, db: Session = Depends(get_db)):
+    # The lane is a column on the assignment row, so it's deleted along with it
+    db.delete(find_assignment(db, practice_id, swimmer_id))
+    db.commit()
 
 
 @app.get("/swimmers/{swimmer_id}/practices", response_model=list[PracticeOut])
-def get_swimmer_practices(swimmer_id: int):
-    if (swimmers.get(swimmer_id) is None):
-        raise HTTPException(status_code=404, detail="Swimmer not found")
+def get_swimmer_practices(swimmer_id: int, db: Session = Depends(get_db)):
+    find_swimmer(db, swimmer_id)
 
-    assigned = [practices[a.practice_id] for a in assignments if a.swimmer_id == swimmer_id]
-    assigned.sort(key=lambda practice: practice.practice_id)
-
-    return assigned
+    return db.scalars(
+        select(Practice)
+        .join(Assignment)
+        .where(Assignment.swimmer_id == swimmer_id)
+        .order_by(Practice.practice_id)
+    ).all()
 
 #lanes
 
@@ -277,31 +303,22 @@ def get_swimmer_practices(swimmer_id: int):
 # placed in a lane; sending {"lane": null} takes a swimmer out of their lane
 # but keeps them assigned to the practice.
 @app.put("/practices/{practice_id}/swimmers/{swimmer_id}/lane", status_code=204, dependencies=[Depends(require_admin)])
-def set_swimmer_lane(practice_id: int, swimmer_id: int, data: LaneUpdate):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
-    if (swimmers.get(swimmer_id) is None):
-        raise HTTPException(status_code=404, detail="Swimmer not found")
-
-    assignment = Assignment(swimmer_id=swimmer_id, practice_id=practice_id)
-    if (assignment not in assignments):
-        raise HTTPException(status_code=404, detail="Swimmer is not assigned to this practice")
-
-    if (data.lane is None):
-        lanes.pop(assignment, None)
-    else:
-        lanes[assignment] = data.lane
+def set_swimmer_lane(practice_id: int, swimmer_id: int, data: LaneUpdate, db: Session = Depends(get_db)):
+    assignment = find_assignment(db, practice_id, swimmer_id)
+    assignment.lane = data.lane
+    db.commit()
 
 
 @app.get("/practices/{practice_id}/lanes", response_model=list[LanePlacementOut])
-def get_practice_lanes(practice_id: int):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
+def get_practice_lanes(practice_id: int, db: Session = Depends(get_db)):
+    find_practice(db, practice_id)
 
-    placements = [LanePlacementOut(swimmer_id=a.swimmer_id, lane=lane)
-                  for a, lane in lanes.items() if a.practice_id == practice_id]
-    placements.sort(key=lambda placement: (placement.lane, placement.swimmer_id))
-    return placements
+    placed = db.scalars(
+        select(Assignment)
+        .where(Assignment.practice_id == practice_id, Assignment.lane.is_not(None))
+        .order_by(Assignment.lane, Assignment.swimmer_id)
+    )
+    return [LanePlacementOut(swimmer_id=a.swimmer_id, lane=a.lane) for a in placed]
 
 # Lane titles: labels over one lane or several lanes side by side, like a merged
 # cell in Excel ("Distance" over lanes 6-8). Each practice has its own.
@@ -310,46 +327,45 @@ def lane_title_to_data(title: LaneTitle) -> LaneTitleData:
     return LaneTitleData(first_lane=title.first_lane, last_lane=title.last_lane, title=title.title)
 
 @app.get("/practices/{practice_id}/lane-titles", response_model=list[LaneTitleData])
-def get_lane_titles(practice_id: int):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
-    return [lane_title_to_data(title) for title in lane_titles.get(practice_id, [])]
+def get_lane_titles(practice_id: int, db: Session = Depends(get_db)):
+    practice = find_practice(db, practice_id)
+    # practice.lane_titles is already sorted by first lane (order_by in models.py)
+    return [lane_title_to_data(title) for title in practice.lane_titles]
 
 # PUT replaces all of a practice's titles at once. Stretching one title over
 # a neighbor's lanes changes two titles together, and sending the whole list
 # means the backend never sees a half-finished state. [] removes them all.
 @app.put("/practices/{practice_id}/lane-titles", response_model=list[LaneTitleData],
          dependencies=[Depends(require_admin)])
-def set_lane_titles(practice_id: int, data: list[LaneTitleData]):
-    if (practices.get(practice_id) is None):
-        raise HTTPException(status_code=404, detail="Practice not found")
+def set_lane_titles(practice_id: int, data: list[LaneTitleData], db: Session = Depends(get_db)):
+    practice = find_practice(db, practice_id)
 
-    titles = sorted((LaneTitle(first_lane=t.first_lane, last_lane=t.last_lane, title=t.title)
-                     for t in data), key=lambda title: title.first_lane)
+    titles = sorted(data, key=lambda title: title.first_lane)
     # Sorted by first lane, two titles overlap exactly when one starts
     # before the one in front of it ends
     for previous, current in zip(titles, titles[1:]):
         if (current.first_lane <= previous.last_lane):
             raise HTTPException(status_code=422, detail="Lane titles can't overlap")
 
-    if (titles):
-        lane_titles[practice_id] = titles
-    else:
-        lane_titles.pop(practice_id, None)
-    return [lane_title_to_data(title) for title in titles]
+    # Giving the relationship a new list deletes the old rows (that's what
+    # cascade="delete-orphan" in models.py means) and inserts the new ones
+    practice.lane_titles = [LaneTitle(first_lane=t.first_lane, last_lane=t.last_lane, title=t.title)
+                            for t in titles]
+    db.commit()
+    return [lane_title_to_data(title) for title in practice.lane_titles]
 
 #export
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 # The whole week as an Excel file: one sheet per day, each practice laid out
-# with lanes 1-8 as columns. Content-Disposition "attachment" tells the browser
+# with lanes 8-1 as columns. Content-Disposition "attachment" tells the browser
 # to download it (with that file name) instead of trying to open it in the tab.
 # ?day=1-7 picks the sheet that's showing when the file opens (default Monday).
 @app.get("/export/week.xlsx")
-def export_week(day: Day = Day.MONDAY):
-    content = build_week_workbook(practices.values(), swimmers, assignments, lanes,
-                                  lane_titles, open_on=day)
+def export_week(day: Day = Day.MONDAY, db: Session = Depends(get_db)):
+    all_practices = db.scalars(select(Practice)).all()
+    content = build_week_workbook(all_practices, open_on=day)
     return Response(
         content=content,
         media_type=XLSX_MEDIA_TYPE,

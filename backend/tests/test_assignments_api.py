@@ -16,9 +16,15 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.storage import assignments
+from sqlalchemy import select
+
+from app.models import Assignment
 
 client = TestClient(app)
+
+def stored_assignments(db) -> list[Assignment]:
+    """Every assignment row in the database."""
+    return db.scalars(select(Assignment)).all()
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE_ICS = (FIXTURES / "sample_schedule.ics").read_bytes()
@@ -87,7 +93,7 @@ def test_assign_then_list_shows_the_swimmer():
 
     assert practice_swimmer_ids(practice_id) == [swimmer_id]
 
-def test_assigning_twice_lists_the_swimmer_once():
+def test_assigning_twice_lists_the_swimmer_once(db):
     # PUT is idempotent: doing it again is not an error and changes nothing.
     practice_id = create_practice()["practice_id"]
     swimmer_id = create_swimmer()["swimmer_id"]
@@ -98,25 +104,25 @@ def test_assigning_twice_lists_the_swimmer_once():
     assert first.status_code == 204
     assert second.status_code == 204
     assert practice_swimmer_ids(practice_id) == [swimmer_id]
-    assert len(assignments) == 1
+    assert len(stored_assignments(db)) == 1
 
-def test_assign_to_missing_practice_returns_404_and_stores_nothing():
+def test_assign_to_missing_practice_returns_404_and_stores_nothing(db):
     swimmer_id = create_swimmer()["swimmer_id"]
 
     response = assign(999, swimmer_id)
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Practice not found"
-    assert len(assignments) == 0
+    assert len(stored_assignments(db)) == 0
 
-def test_assign_missing_swimmer_returns_404_and_stores_nothing():
+def test_assign_missing_swimmer_returns_404_and_stores_nothing(db):
     practice_id = create_practice()["practice_id"]
 
     response = assign(practice_id, 999)
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Swimmer not found"
-    assert len(assignments) == 0
+    assert len(stored_assignments(db)) == 0
 
 def test_assign_swimmer_with_a_class_conflict_is_allowed():
     # The coach decides. A conflict grays the swimmer out but doesn't block them.
@@ -314,7 +320,7 @@ def test_unassign_removes_practice_from_swimmer_list():
 
 # ---------- deleting a swimmer or practice cleans up its assignments ----------
 
-def test_deleting_a_practice_removes_its_assignments():
+def test_deleting_a_practice_removes_its_assignments(db):
     deleted_id = create_practice()["practice_id"]
     kept_id = create_practice(day=4)["practice_id"]
     swimmer_id = create_swimmer()["swimmer_id"]
@@ -323,11 +329,10 @@ def test_deleting_a_practice_removes_its_assignments():
 
     assert client.delete(f"/practices/{deleted_id}").status_code == 204
 
-    # Without the cleanup this would crash with a KeyError on the deleted practice.
     assert swimmer_practice_ids(swimmer_id) == [kept_id]
-    assert all(a.practice_id != deleted_id for a in assignments)
+    assert all(a.practice_id != deleted_id for a in stored_assignments(db))
 
-def test_deleting_a_swimmer_removes_their_assignments():
+def test_deleting_a_swimmer_removes_their_assignments(db):
     practice_id = create_practice()["practice_id"]
     deleted_id = create_swimmer(first_name="Deleted")["swimmer_id"]
     kept_id = create_swimmer(first_name="Kept")["swimmer_id"]
@@ -336,9 +341,8 @@ def test_deleting_a_swimmer_removes_their_assignments():
 
     assert client.delete(f"/swimmers/{deleted_id}").status_code == 204
 
-    # Without the cleanup this would crash with a KeyError on the deleted swimmer.
     assert practice_swimmer_ids(practice_id) == [kept_id]
-    assert all(a.swimmer_id != deleted_id for a in assignments)
+    assert all(a.swimmer_id != deleted_id for a in stored_assignments(db))
 
 def test_deleting_a_practice_with_no_assignments_still_works():
     practice_id = create_practice()["practice_id"]

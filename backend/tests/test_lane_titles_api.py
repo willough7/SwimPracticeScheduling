@@ -9,7 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.storage import lane_titles
+from sqlalchemy import select
+
+from app.models import LaneTitle
 
 client = TestClient(app)
 
@@ -114,10 +116,10 @@ def test_missing_practice_is_404_error():
     assert client.get("/practices/1/lane-titles").status_code == 404
     assert put_titles(1, []).status_code == 404
 
-def test_deleting_practice_removes_its_titles():
+def test_deleting_practice_removes_its_titles(db):
     practice_id = create_practice()
     put_titles(practice_id, [title(1, 8, "Everyone")])
 
     client.delete(f"/practices/{practice_id}")
 
-    assert practice_id not in lane_titles
+    assert db.scalars(select(LaneTitle)).all() == []
