@@ -1,6 +1,6 @@
-import { DAY_NAMES, LANES_LEFT_TO_RIGHT } from '../labels'
+import { LANES_LEFT_TO_RIGHT } from '../labels'
 import { laneColumn, titleRowCells, toSegments } from '../laneTitles'
-import { formatTime, toMinutes } from '../time'
+import { formatTime, nextDateOn, toMinutes } from '../time'
 import type { Day, LaneTitle, Practice, Swimmer } from '../types'
 
 type PrintDayProps = {
@@ -22,7 +22,15 @@ function PrintDay({ day, practices, swimmers, assignments, lanes, titles }: Prin
 
   return (
     <div className="print-view">
-      <h1>{DAY_NAMES[day]} practices</h1>
+      {/* e.g. "Saturday, November 28, 2026": the next time this day comes up */}
+      <h1>
+        {nextDateOn(day).toLocaleDateString('en-US', {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        })}
+      </h1>
       {byStartTime.length === 0 && <p>No practices</p>}
 
       {byStartTime.map((practice) => {

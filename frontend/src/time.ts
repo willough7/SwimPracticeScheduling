@@ -24,6 +24,15 @@ export function toDateString(date: Date): string {
   return `${year}-${month}-${day}`
 }
 
+// The next date that falls on `isoDay` (1 = Monday ... 7 = Sunday, like the
+// backend), counting today. Printing Saturday on a Saturday gives today;
+// printing Monday on a Saturday gives the coming Monday.
+export function nextDateOn(isoDay: number, from: Date = new Date()): Date {
+  const todayIso = from.getDay() === 0 ? 7 : from.getDay() // getDay() is 0 = Sunday
+  const daysAhead = (isoDay - todayIso + 7) % 7 // + 7 keeps it from going negative
+  return new Date(from.getFullYear(), from.getMonth(), from.getDate() + daysAhead)
+}
+
 // 390 -> "06:30", the format the backend accepts for a time of day
 export function toTimeString(totalMinutes: number): string {
   const hours = String(Math.floor(totalMinutes / 60)).padStart(2, '0')

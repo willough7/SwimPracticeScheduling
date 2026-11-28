@@ -985,7 +985,11 @@ a.button {
 @media print {
   @page {
     size: landscape;
-    margin: 12mm;
+    /* The browser prints its own header and footer (date, page title, URL,
+       page number) inside the page margin. With no margin, there's no room
+       for them, so they're left off. The page's own padding (below) puts the
+       white space back. */
+    margin: 0;
   }
 
   :root {
@@ -999,6 +1003,11 @@ a.button {
 
   .print-view {
     display: block;
+    padding: 12mm;
+    /* If a day runs onto a second page, give every page the padding,
+       not just the top of the first and the bottom of the last */
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
     font-size: 10pt;
     /* browsers skip background colors when printing unless told not to,
        which would lose the crimson title bars */
@@ -1007,9 +1016,10 @@ a.button {
   }
 
   .print-view h1 {
-    margin: 0 0 10px;
+    margin: 0 0 12px;
     color: black;
-    font-size: 16pt;
+    font-size: 22pt;
+    text-align: center;
   }
 
   .print-practice {
