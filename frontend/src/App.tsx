@@ -660,6 +660,13 @@ function App() {
     }
   }
 
+  // Clicking empty space on the schedule closes whatever the right side shows
+  // (practice details or lanes)
+  function handleDeselectPractice() {
+    setSelectedPracticeId(null)
+    setPracticeView('assign')
+  }
+
   // Double-click: select the practice and open its lanes
   function handleOpenLanes(practiceId: number) {
     setSelectedPracticeId(practiceId)
@@ -738,6 +745,7 @@ function App() {
             onSelectPractice={handleSelectPractice}
             onOpenLanes={handleOpenLanes}
             onPracticeContextMenu={handlePracticeContextMenu}
+            onBackgroundClick={handleDeselectPractice}
             emptyMessage={
               filterSwimmer === null
                 ? undefined

@@ -15,6 +15,8 @@ type ScheduleViewProps = {
   onSelectPractice: (practiceId: number) => void
   onOpenLanes: (practiceId: number) => void
   onPracticeContextMenu: (practiceId: number, x: number, y: number) => void
+  // Clicking the schedule anywhere that isn't a practice
+  onBackgroundClick: () => void
   // Shown instead of the default when there are no practices to draw
   emptyMessage?: string
 }
@@ -50,6 +52,7 @@ function ScheduleView({
   onSelectPractice,
   onOpenLanes,
   onPracticeContextMenu,
+  onBackgroundClick,
   emptyMessage = 'No practices on this day.',
 }: ScheduleViewProps) {
   const startHours = practices.map((p) => Math.floor(toMinutes(p.start_time) / 60))
@@ -67,7 +70,16 @@ function ScheduleView({
   }
 
   return (
-    <div className="schedule">
+    <div
+      className="schedule"
+      onClick={(event) => {
+        // Clicks on a practice bubble up to here too, so check what was actually
+        // clicked: closest() looks from it up through its parents for a practice.
+        if ((event.target as Element).closest('.practice') === null) {
+          onBackgroundClick()
+        }
+      }}
+    >
       {practices.length === 0 && <p className="schedule-empty">{emptyMessage}</p>}
 
       <div
