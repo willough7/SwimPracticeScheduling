@@ -49,6 +49,16 @@ class LoginRequest(BaseModel):
     username: str
     password: str
 
+class AdminCreate(BaseModel):
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+class PasswordChange(BaseModel):
+    password: str = Field(min_length=1)
+
+class AdminAccountOut(BaseModel):
+    username: str
+
 class AdminOut(BaseModel):
     # None when nobody is logged in
     username: str | None

@@ -16,6 +16,7 @@ import {
   unassignSwimmer,
   weekExportUrl,
 } from './api'
+import AdminAccounts from './components/AdminAccounts'
 import ContextMenu from './components/ContextMenu'
 import type { MenuItem } from './components/ContextMenu'
 import DayTabs from './components/DayTabs'
@@ -44,6 +45,7 @@ type DialogState =
   | { kind: 'edit-swimmer'; swimmerId: number }
   | { kind: 'edit-practice'; practiceId: number }
   | { kind: 'login' }
+  | { kind: 'admins' }
   | null
 
 // An open right-click menu: where it is and what's in it
@@ -702,6 +704,9 @@ function App() {
           {canEdit ? (
             <span className="signed-in">
               {admin}
+              <button className="button small" onClick={() => setDialog({ kind: 'admins' })}>
+                Admins
+              </button>
               <button className="button small" onClick={handleLogout}>
                 Log out
               </button>
@@ -870,6 +875,18 @@ function App() {
               setDialog(null)
             }}
             onCancel={closeDialog}
+          />
+        </Modal>
+      )}
+
+      {dialog?.kind === 'admins' && admin !== null && (
+        <Modal title="Admin accounts" onClose={closeDialog}>
+          <AdminAccounts
+            currentAdmin={admin}
+            onLoginEnded={(err) => {
+              setDialog(null)
+              handleError(err)
+            }}
           />
         </Modal>
       )}

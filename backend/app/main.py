@@ -1,14 +1,15 @@
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, UploadFile
 from datetime import date
 from app.schemas import (SwimmerCreate, SwimmerOut, PracticeCreate, PracticeOut, PracticeConflictsOut,
-                         LaneUpdate, LanePlacementOut, LoginRequest, AdminOut)
+                         LaneUpdate, LanePlacementOut, LoginRequest, AdminOut,
+                         AdminCreate, PasswordChange, AdminAccountOut)
 from app.storage import swimmers, _ids, practices, _practice_ids, assignments, lanes
 from app.models import Swimmer, Practice, Day, Assignment
 from app.ics_parser import parse_calendar, monday_of
 from app.conflicts import get_swimmers_status_for_practice
 from app.export import build_week_workbook
 from app import admin_accounts
-from app.auth import current_admin, require_admin, start_session, end_session
+from app.auth import current_admin, require_admin, start_session, end_session, end_sessions_for
 
 app = FastAPI(title="Swim Practice Scheduler")
 
@@ -49,6 +50,52 @@ def logout(response: Response, admin_session: str | None = Cookie(default=None))
 @app.get("/auth/me", response_model=AdminOut)
 def who_am_i(admin: str | None = Depends(current_admin)):
     return AdminOut(username=admin)
+
+
+# ---------- Admin accounts ----------
+# Logged-in admins manage each other's accounts here. The command-line tool
+# (python -m app.manage_admins) still works too, and is how the first account is made.
+
+@app.get("/admins", response_model=list[AdminAccountOut], dependencies=[Depends(require_admin)])
+def get_admins():
+    return [AdminAccountOut(username=name) for name in sorted(admin_accounts.load_accounts())]
+
+@app.post("/admins", status_code=201, response_model=AdminAccountOut, dependencies=[Depends(require_admin)])
+def create_admin(data: AdminCreate):
+    name = admin_accounts.normalize_username(data.username)
+    if (name == ""):
+        # min_length=1 lets "   " through, but it's empty once the spaces are trimmed
+        raise HTTPException(status_code=422, detail="The username can't be empty")
+    if (name in admin_accounts.load_accounts()):
+        # 409 Conflict: without this check, "creating" would silently change
+        # the existing admin's password
+        raise HTTPException(status_code=409, detail="An admin with that username already exists")
+    admin_accounts.set_password(name, data.password)
+    return AdminAccountOut(username=name)
+
+@app.put("/admins/{username}/password", status_code=204)
+def change_admin_password(username: str, data: PasswordChange,
+                          admin: str = Depends(require_admin),
+                          admin_session: str | None = Cookie(default=None)):
+    name = admin_accounts.normalize_username(username)
+    if (name not in admin_accounts.load_accounts()):
+        raise HTTPException(status_code=404, detail="Admin not found")
+    admin_accounts.set_password(name, data.password)
+    # Logins made with the old password stop working. If you changed your own
+    # password, the browser you did it from stays logged in.
+    end_sessions_for(name, keep_token=admin_session if (name == admin) else None)
+
+@app.delete("/admins/{username}", status_code=204)
+def delete_admin(username: str, admin: str = Depends(require_admin)):
+    name = admin_accounts.normalize_username(username)
+    # Blocking this also means there's always at least one admin left:
+    # whoever is deleting is logged in, so their account still exists.
+    if (name == admin):
+        raise HTTPException(status_code=400, detail="You can't delete your own account")
+    if (not admin_accounts.remove_account(name)):
+        raise HTTPException(status_code=404, detail="Admin not found")
+    # Without this, a deleted admin would stay logged in until their session ran out
+    end_sessions_for(name)
 
 
 @app.get("/health")
