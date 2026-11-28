@@ -25,8 +25,6 @@ from pathlib import Path
 ADMINS_FILE = Path(os.environ.get(
     "ADMINS_FILE", Path(__file__).resolve().parent.parent / "admins.json"))
 
-MIN_PASSWORD_LENGTH = 10
-
 # scrypt cost settings: about 16 MB of memory and a few dozen milliseconds per
 # hash. Barely noticeable for one login, very expensive for millions of guesses.
 SCRYPT_N = 2**14
@@ -83,8 +81,10 @@ def set_password(username: str, password: str) -> str:
     name = normalize_username(username)
     if (name == ""):
         raise ValueError("The username can't be empty.")
-    if (len(password) < MIN_PASSWORD_LENGTH):
-        raise ValueError(f"The password must be at least {MIN_PASSWORD_LENGTH} characters.")
+    # Any password the admin wants, as long as it isn't empty
+    # (the login form won't send an empty one, so it could never be used).
+    if (password == ""):
+        raise ValueError("The password can't be empty.")
     accounts = load_accounts()
     accounts[name] = hash_password(password)
     save_accounts(accounts)

@@ -105,7 +105,7 @@ Run these from the `backend` folder with the virtual environment active.
 you type it; in PowerShell or Command Prompt it's hidden.
 
 Accounts are saved in `backend/admins.json` (git-ignored). Passwords are stored
-only as salted scrypt hashes, and must be at least 10 characters.
+only as salted scrypt hashes. A password can be anything except empty.
 
 ### How logins work
 - `POST /auth/login` with `{"username", "password"}` sets an `admin_session`

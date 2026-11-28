@@ -197,9 +197,16 @@ def test_same_password_gets_a_different_hash_each_time():
     # thanks to the random salt
     assert admin_accounts.hash_password(PASSWORD) != admin_accounts.hash_password(PASSWORD)
 
-def test_short_passwords_are_rejected():
+def test_short_passwords_are_allowed():
+    admin_accounts.set_password("assistant", "a")
+
+    response = TestClient(app).post("/auth/login", json={"username": "assistant", "password": "a"})
+
+    assert response.status_code == 200
+
+def test_empty_passwords_are_rejected():
     with pytest.raises(ValueError):
-        admin_accounts.set_password("assistant", "short")
+        admin_accounts.set_password("assistant", "")
 
 def test_removed_admin_cannot_log_in():
     admin_accounts.remove_account("admin")
