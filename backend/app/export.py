@@ -1,6 +1,8 @@
 """Builds the Excel export: one sheet per day of the week, with each practice
-laid out like the app's lanes view (Lane 1-8 as columns, swimmers listed
-under their lane, plus a column for assigned swimmers not in a lane yet).
+laid out like the app's lanes view (Lane 8 down to Lane 1 as columns, swimmers
+listed under their lane, plus a column for assigned swimmers not in a lane yet).
+A practice's lane titles go in a row above the lane headers, each one merged
+across the lanes it covers.
 """
 
 from collections.abc import Iterable
@@ -12,15 +14,23 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from app.models import Assignment, Day, Practice, Swimmer
+from app.models import Assignment, Day, LaneTitle, Practice, Swimmer
 from app.schemas import LANE_COUNT
 
-COLUMN_HEADERS = [f"Lane {lane}" for lane in range(1, LANE_COUNT + 1)] + ["Not in a lane"]
+# Lanes run 8 down to 1, left to right, like the app's lanes view
+COLUMN_HEADERS = [f"Lane {lane}" for lane in range(LANE_COUNT, 0, -1)] + ["Not in a lane"]
 COLUMN_COUNT = len(COLUMN_HEADERS)
+NOT_IN_LANE_INDEX = COLUMN_COUNT - 1
+
+
+def lane_index(lane: int) -> int:
+    """Which column (0-based) a lane is in: lane 8 -> 0, ..., lane 1 -> 7."""
+    return LANE_COUNT - lane
 
 # UIndy crimson, matching the app
 CRIMSON = "B20A38"
 HEADER_GRAY = "E6E6EA"
+TITLE_PINK = "F6D9E0"   # a light crimson tint for lane titles
 
 THIN = Side(style="thin", color="A0A0A8")
 BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
@@ -37,7 +47,7 @@ def format_time(t: time) -> str:
 def practice_columns(practice: Practice, swimmers: dict[int, Swimmer],
                      assignments: Iterable[Assignment],
                      lanes: dict[Assignment, int]) -> list[list[str]]:
-    """Swimmer names for each column: lanes 1-8, then assigned swimmers with no lane.
+    """Swimmer names for each column: lanes 8 down to 1, then assigned swimmers with no lane.
 
     Names are sorted by last name within each column, so a printed sheet is
     easy to scan.
@@ -49,14 +59,35 @@ def practice_columns(practice: Practice, swimmers: dict[int, Swimmer],
 
     for swimmer in assigned:
         lane = lanes.get(Assignment(swimmer_id=swimmer.swimmer_id, practice_id=practice.practice_id))
-        index = COLUMN_COUNT - 1 if lane is None else lane - 1   # last column = not in a lane
+        index = NOT_IN_LANE_INDEX if lane is None else lane_index(lane)
         columns[index].append(f"{swimmer.first_name} {swimmer.last_name}")
 
     return columns
 
 
+def write_lane_titles(sheet: Worksheet, row: int, titles: list[LaneTitle]) -> None:
+    """The row of lane titles: each title merged across the lanes it covers.
+    Lanes with no title get an empty boxed cell, so the row lines up as a grid."""
+    for lane in range(1, LANE_COUNT + 1):
+        sheet.cell(row=row, column=lane_index(lane) + 1).border = BOX
+
+    for title in titles:
+        # Lanes run backwards, so the title's last lane is its leftmost column
+        left = lane_index(title.last_lane) + 1
+        right = lane_index(title.first_lane) + 1
+        if (left < right):
+            sheet.merge_cells(start_row=row, start_column=left, end_row=row, end_column=right)
+        cell = sheet.cell(row=row, column=left, value=title.title)
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor=TITLE_PINK)
+        cell.alignment = CENTERED   # centered across the whole merged width
+        # Merged cells only show the borders of their own cells, so box each one
+        for column in range(left, right + 1):
+            sheet.cell(row=row, column=column).border = BOX
+
+
 def write_practice(sheet: Worksheet, row: int, practice: Practice,
-                   columns: list[list[str]]) -> int:
+                   columns: list[list[str]], titles: list[LaneTitle]) -> int:
     """Write one practice block starting at `row`. Returns the first row after it."""
     swimmer_count = sum(len(column) for column in columns)
     title = (f"{practice.practice_title}  ·  {format_time(practice.start_time)} - "
@@ -71,6 +102,11 @@ def write_practice(sheet: Worksheet, row: int, practice: Practice,
     title_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
     sheet.row_dimensions[row].height = 22
     row += 1
+
+    # Lane titles, only for practices that have some
+    if (titles):
+        write_lane_titles(sheet, row, titles)
+        row += 1
 
     # Lane headers
     for column, header in enumerate(COLUMN_HEADERS, start=1):
@@ -96,6 +132,7 @@ def write_practice(sheet: Worksheet, row: int, practice: Practice,
 def build_week_workbook(practices: Iterable[Practice], swimmers: dict[int, Swimmer],
                         assignments: Iterable[Assignment],
                         lanes: dict[Assignment, int],
+                        lane_titles: dict[int, list[LaneTitle]] | None = None,
                         open_on: Day = Day.MONDAY) -> bytes:
     """The whole week as an .xlsx file: a sheet for each day, Monday to Sunday.
 
@@ -103,6 +140,7 @@ def build_week_workbook(practices: Iterable[Practice], swimmers: dict[int, Swimm
     """
     practices = list(practices)
     assignments = list(assignments)
+    lane_titles = lane_titles or {}
 
     workbook = Workbook()
     workbook.remove(workbook.active)   # start empty; a sheet is added for each day below
@@ -133,7 +171,8 @@ def build_week_workbook(practices: Iterable[Practice], swimmers: dict[int, Swimm
         row = 3
         for practice in day_practices:
             columns = practice_columns(practice, swimmers, assignments, lanes)
-            row = write_practice(sheet, row, practice, columns) + 1   # blank row between practices
+            titles = lane_titles.get(practice.practice_id, [])
+            row = write_practice(sheet, row, practice, columns, titles) + 1   # blank row between practices
 
     # Sheets are in Day order, so Monday (1) is sheet 0. Excel also expects the
     # sheet it opens on to be marked as the selected tab.

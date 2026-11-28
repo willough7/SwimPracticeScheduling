@@ -1,5 +1,5 @@
 from typing import Annotated
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from datetime import time, date
 from app.models import WeightsGroup, Day
 
@@ -40,6 +40,19 @@ LANE_COUNT = 8
 class LaneUpdate(BaseModel):
     # A lane number from 1 to LANE_COUNT, or None to take the swimmer out of their lane
     lane: Annotated[int, Field(ge=1, le=LANE_COUNT)] | None
+
+class LaneTitleData(BaseModel):
+    # Used both ways: sent to PUT .../lane-titles and returned by GET.
+    first_lane: Annotated[int, Field(ge=1, le=LANE_COUNT)]
+    last_lane: Annotated[int, Field(ge=1, le=LANE_COUNT)]
+    # strip_whitespace runs before min_length, so "   " counts as empty
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+    @model_validator(mode="after")
+    def check_lanes(self):
+        if self.first_lane > self.last_lane:
+            raise ValueError("first_lane can't be after last_lane")
+        return self
 
 class LanePlacementOut(BaseModel):
     swimmer_id: int

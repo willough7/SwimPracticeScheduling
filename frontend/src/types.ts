@@ -47,6 +47,14 @@ export interface LanePlacement {
   lane: number // 1-8
 }
 
+// A title over one lane, or over several lanes side by side:
+// first_lane to last_lane, both included (e.g. "Distance" over lanes 6-8)
+export interface LaneTitle {
+  first_lane: number
+  last_lane: number
+  title: string
+}
+
 // What the panels show for the selected practice:
 //   browse = no practice selected; clicking a swimmer opens their details
 //   assign = practice clicked once; the full roster, click to assign

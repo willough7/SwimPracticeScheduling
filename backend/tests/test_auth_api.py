@@ -158,6 +158,7 @@ def test_viewer_cannot_create_edit_or_delete():
         viewer.put(f"/practices/{practice_id}/swimmers/{swimmer_id}"),
         viewer.delete(f"/practices/{practice_id}/swimmers/{swimmer_id}"),
         viewer.put(f"/practices/{practice_id}/swimmers/{swimmer_id}/lane", json={"lane": 1}),
+        viewer.put(f"/practices/{practice_id}/lane-titles", json=[]),
     ]
 
     for response in attempts:

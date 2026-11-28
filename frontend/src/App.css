@@ -798,15 +798,18 @@
 .lanes {
   flex: 1; /* fill the space under the practice header */
   min-height: 260px;
-  display: flex; /* a row of lanes */
+  /* A grid: titles in row 1 (only as tall as they need), lanes in row 2
+     (the rest). The column count is set inline from the number of lanes. */
+  display: grid;
+  grid-template-rows: auto 1fr;
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden; /* clip the lane backgrounds to the rounded corners */
 }
 
 .lane {
-  flex: 1; /* every lane gets the same width */
   min-width: 0; /* let lanes shrink below their content's width */
+  min-height: 0; /* let a crowded lane scroll instead of growing the grid */
   display: flex;
   flex-direction: column;
   /* lane rope between lanes */
@@ -824,21 +827,118 @@
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-.lane-header {
+/* The titles row above the lane numbers */
+.lane-title {
+  position: relative; /* the stretch handles sit on its edges */
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: center; /* centered across however many lanes it spans */
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-right: 2px dashed var(--accent-border); /* same rope as the lanes */
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-weight: 600;
+  text-align: center;
+}
+
+.lane-title.last {
+  border-right: none;
+}
+
+.lane-title.empty {
+  background: none;
+  font-weight: 400;
+}
+
+.lane-title.editable {
+  cursor: pointer;
+}
+
+.lane-title.editable:hover,
+.lane-title.editable:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+.lane-title.dragging {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.lane-title-text {
+  overflow-wrap: anywhere; /* wrap a long title in a narrow lane */
+}
+
+/* "+ Title" only shows when hovering an untitled lane, to keep the row quiet */
+.lane-title-add {
+  font-size: 13px;
+  opacity: 0;
+}
+
+.lane-title.empty:hover .lane-title-add,
+.lane-title.empty:focus-visible .lane-title-add {
+  opacity: 0.6;
+}
+
+.lane-title-input {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+  text-align: center;
+}
+
+/* The grab strips on a title's left and right edges */
+.lane-title-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: ew-resize;
+  touch-action: none; /* on touch screens, drag instead of scrolling the page */
+}
+
+.lane-title-handle.left {
+  left: 0;
+}
+
+.lane-title-handle.right {
+  right: 0;
+}
+
+.lane-title-handle:hover,
+.lane-title.dragging .lane-title-handle {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+.lane-header {
+  /* Three columns: an empty one, the number, the count. The two outer columns
+     are always the same width (1fr each), so the number sits exactly in the
+     middle no matter how wide the count is. */
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: baseline;
   padding: 8px 10px 6px;
   border-bottom: 1px solid var(--border);
 }
 
 .lane-number {
+  grid-column: 2;
   color: var(--text-h);
   font-size: 20px;
   font-weight: 700;
 }
 
 .lane-count {
+  grid-column: 3;
+  justify-self: end; /* keep the count on the right edge */
   font-size: 13px;
 }
 
@@ -938,6 +1038,21 @@ a.button {
 
   .print-practice th {
     background: #e6e6ea;
+  }
+
+  /* Lane titles: a light crimson tint, like the Excel export */
+  .print-lane-titles th {
+    background: #f6d9e0;
+  }
+
+  .print-lane-titles th.untitled {
+    background: none;
+  }
+
+  /* Above "Not in a lane", which never has a title */
+  .print-lane-titles th.no-title-spot {
+    border: none;
+    background: none;
   }
 }
 

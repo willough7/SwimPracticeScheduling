@@ -43,6 +43,14 @@ class Assignment:
     swimmer_id: int
     practice_id: int
 
+@dataclass(frozen=True)
+class LaneTitle:
+    # A label over one lane, or over several lanes side by side:
+    # first_lane to last_lane, both included (e.g. "Distance" over lanes 6-8)
+    first_lane: int
+    last_lane: int
+    title: str
+
 @dataclass
 class SwimmerStatuses:
     available: list[int]

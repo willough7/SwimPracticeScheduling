@@ -23,7 +23,9 @@ conflict-free, not to make them for the coach.
   conflict are grayed out, swimmers with no calendar are flagged), then click
   swimmers to assign them
 - **Lanes:** double-click a practice to open its 8 pool lanes and drag assigned
-  swimmers into them (right-click a swimmer to move them without dragging)
+  swimmers into them (right-click a swimmer to move them without dragging).
+  Lanes run 8 to 1, left to right, and a row of lane titles above them can
+  label one lane or stretch across several (drag a title's edge)
 - **Editing:** add and edit swimmers and practices in dialogs, or from
   right-click menus; swimmers upload their own `.ics` calendar from their card
 - **Export and print:** download the whole week as an Excel file (a sheet per
@@ -183,6 +185,21 @@ is rejected with 400 and never replaces a good one.
 - Taking a swimmer out of their lane keeps them assigned. Unassigning them, or deleting the swimmer or practice, removes their lane.
 - Lanes repeat every week, like assignments.
 
+### Lane titles
+A title labels one lane or several lanes side by side, like a merged cell
+(`"Distance"` over lanes 6-8). Each practice has its own.
+
+| Method | Path | Does | Success |
+|---|---|---|---|
+| GET | `/practices/{practice_id}/lane-titles` | The practice's titles as `{"first_lane", "last_lane", "title"}`, sorted by first lane | 200 |
+| PUT | `/practices/{practice_id}/lane-titles` | Replace all of them with the list sent (`[]` removes them all); returns them as saved | 200 |
+
+- `first_lane` and `last_lane` are 1-8 and both included; `first_lane` can't be after `last_lane`.
+- Titles are trimmed, and must be 1-60 characters. Overlapping titles are 422 `"Lane titles can't overlap"`.
+- PUT sends the whole list because stretching one title can change two at once,
+  and this way the backend never sees a half-finished state.
+- Deleting the practice removes its titles.
+
 ### Conflicts
 Practices repeat weekly ("Tuesday 1:30-3:00"), but class calendars have real
 dates, so the conflicts endpoint needs a `week`. Any date in the week works;
@@ -228,7 +245,7 @@ Admins only: all of these answer 401 without an admin login.
 ### Export
 | Method | Path | Does | Success |
 |---|---|---|---|
-| GET | `/export/week.xlsx?day=1`-`7` | The whole week as an Excel file: a sheet per day, each practice with Lane 1-8 and "Not in a lane" as columns. `day` picks the sheet it opens on (default Monday). | 200 |
+| GET | `/export/week.xlsx?day=1`-`7` | The whole week as an Excel file: a sheet per day, each practice with Lane 8 down to Lane 1 and "Not in a lane" as columns, and its lane titles merged across their lanes in a row above. `day` picks the sheet it opens on (default Monday). | 200 |
 
 The response is sent as a download (`Content-Disposition: attachment`) named
 `practice-schedule.xlsx`. Sheets print landscape, one page wide. Printing a

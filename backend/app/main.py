@@ -2,9 +2,9 @@ from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, UploadFil
 from datetime import date
 from app.schemas import (SwimmerCreate, SwimmerOut, PracticeCreate, PracticeOut, PracticeConflictsOut,
                          LaneUpdate, LanePlacementOut, LoginRequest, AdminOut,
-                         AdminCreate, PasswordChange, AdminAccountOut)
-from app.storage import swimmers, _ids, practices, _practice_ids, assignments, lanes
-from app.models import Swimmer, Practice, Day, Assignment
+                         AdminCreate, PasswordChange, AdminAccountOut, LaneTitleData)
+from app.storage import swimmers, _ids, practices, _practice_ids, assignments, lanes, lane_titles
+from app.models import Swimmer, Practice, Day, Assignment, LaneTitle
 from app.ics_parser import parse_calendar, monday_of
 from app.conflicts import get_swimmers_status_for_practice
 from app.export import build_week_workbook
@@ -204,6 +204,7 @@ def delete_practice(practice_id: int):
     assignments.difference_update(removed)
     for assignment in removed:
         lanes.pop(assignment, None)
+    lane_titles.pop(practice_id, None)
 
 @app.get("/practices/{practice_id}/conflicts", response_model=PracticeConflictsOut)
 def get_practice_conflicts(practice_id: int, week: date):
@@ -302,6 +303,41 @@ def get_practice_lanes(practice_id: int):
     placements.sort(key=lambda placement: (placement.lane, placement.swimmer_id))
     return placements
 
+# Lane titles: labels over one lane or several lanes side by side, like a merged
+# cell in Excel ("Distance" over lanes 6-8). Each practice has its own.
+
+def lane_title_to_data(title: LaneTitle) -> LaneTitleData:
+    return LaneTitleData(first_lane=title.first_lane, last_lane=title.last_lane, title=title.title)
+
+@app.get("/practices/{practice_id}/lane-titles", response_model=list[LaneTitleData])
+def get_lane_titles(practice_id: int):
+    if (practices.get(practice_id) is None):
+        raise HTTPException(status_code=404, detail="Practice not found")
+    return [lane_title_to_data(title) for title in lane_titles.get(practice_id, [])]
+
+# PUT replaces all of a practice's titles at once. Stretching one title over
+# a neighbor's lanes changes two titles together, and sending the whole list
+# means the backend never sees a half-finished state. [] removes them all.
+@app.put("/practices/{practice_id}/lane-titles", response_model=list[LaneTitleData],
+         dependencies=[Depends(require_admin)])
+def set_lane_titles(practice_id: int, data: list[LaneTitleData]):
+    if (practices.get(practice_id) is None):
+        raise HTTPException(status_code=404, detail="Practice not found")
+
+    titles = sorted((LaneTitle(first_lane=t.first_lane, last_lane=t.last_lane, title=t.title)
+                     for t in data), key=lambda title: title.first_lane)
+    # Sorted by first lane, two titles overlap exactly when one starts
+    # before the one in front of it ends
+    for previous, current in zip(titles, titles[1:]):
+        if (current.first_lane <= previous.last_lane):
+            raise HTTPException(status_code=422, detail="Lane titles can't overlap")
+
+    if (titles):
+        lane_titles[practice_id] = titles
+    else:
+        lane_titles.pop(practice_id, None)
+    return [lane_title_to_data(title) for title in titles]
+
 #export
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -312,7 +348,8 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 # ?day=1-7 picks the sheet that's showing when the file opens (default Monday).
 @app.get("/export/week.xlsx")
 def export_week(day: Day = Day.MONDAY):
-    content = build_week_workbook(practices.values(), swimmers, assignments, lanes, open_on=day)
+    content = build_week_workbook(practices.values(), swimmers, assignments, lanes,
+                                  lane_titles, open_on=day)
     return Response(
         content=content,
         media_type=XLSX_MEDIA_TYPE,

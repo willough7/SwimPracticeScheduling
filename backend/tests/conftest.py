@@ -1,7 +1,7 @@
 import pytest
 from app import auth
 from app.main import app
-from app.storage import swimmers, practices, assignments, lanes
+from app.storage import swimmers, practices, assignments, lanes, lane_titles
 
 @pytest.fixture(autouse=True)
 def clear_storage():
@@ -9,6 +9,7 @@ def clear_storage():
     practices.clear()
     assignments.clear()
     lanes.clear()
+    lane_titles.clear()
     auth.sessions.clear()
 
 @pytest.fixture(autouse=True)

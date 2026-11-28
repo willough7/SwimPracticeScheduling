@@ -1,6 +1,7 @@
 import type {
   Day,
   LanePlacement,
+  LaneTitle,
   Practice,
   PracticeConflicts,
   PracticeCreate,
@@ -148,6 +149,15 @@ export function getSwimmerPractices(swimmerId: number) {
 
 export function getPracticeLanes(practiceId: number) {
   return request<LanePlacement[]>(`/practices/${practiceId}/lanes`)
+}
+
+export function getLaneTitles(practiceId: number) {
+  return request<LaneTitle[]>(`/practices/${practiceId}/lane-titles`)
+}
+
+// Replaces all of the practice's titles; returns them as saved (sorted, trimmed)
+export function saveLaneTitles(practiceId: number, titles: LaneTitle[]) {
+  return request<LaneTitle[]>(`/practices/${practiceId}/lane-titles`, jsonBody('PUT', titles))
 }
 
 // lane is 1-8, or null to take the swimmer out of their lane (they stay assigned)

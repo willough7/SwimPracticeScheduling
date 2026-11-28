@@ -1,14 +1,17 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { droppedSwimmerId, isSwimmerDrag, startSwimmerDrag } from '../dragDrop'
-import { LANES } from '../labels'
-import type { Practice, Swimmer, SwimmerStatus } from '../types'
+import { LANES_LEFT_TO_RIGHT } from '../labels'
+import type { LaneTitle, Practice, Swimmer, SwimmerStatus } from '../types'
+import LaneTitleRow from './LaneTitleRow'
 import PracticeHeader from './PracticeHeader'
 
 type LanesViewProps = {
   practice: Practice
   assignedSwimmers: Swimmer[]
   lanes: Map<number, number> | null // swimmer_id -> lane; null while loading
+  titles: LaneTitle[] | null // null while loading
+  onSaveTitles: (titles: LaneTitle[]) => Promise<void>
   statuses: Map<number, SwimmerStatus> | null
   canEdit: boolean // only admins can drag swimmers around
   pendingIds: Set<number> // swimmers with a request in flight
@@ -25,6 +28,8 @@ function LanesView({
   practice,
   assignedSwimmers,
   lanes,
+  titles,
+  onSaveTitles,
   statuses,
   canEdit,
   pendingIds,
@@ -37,7 +42,12 @@ function LanesView({
   // Which lane a swimmer is being dragged over, so it can be highlighted
   const [dragOverLane, setDragOverLane] = useState<number | null>(null)
 
+  // The lanes grid, which the titles row measures while a title is being stretched
+  const lanesRef = useRef<HTMLDivElement>(null)
+
   const placedCount = lanes === null ? 0 : lanes.size
+  // Viewers only see the titles row when there's something in it
+  const showTitles = titles !== null && (canEdit || titles.length > 0)
 
   function handleDragOver(event: DragEvent<HTMLDivElement>, lane: number) {
     if (canEdit && isSwimmerDrag(event)) {
@@ -88,13 +98,28 @@ function LanesView({
       {lanes === null ? (
         <p className="detail-hint">Loading lanes…</p>
       ) : (
-        <div className="lanes">
-          {LANES.map((lane) => {
+        // A grid: row 1 is the titles, row 2 the lanes. Sharing one grid is what
+        // keeps a title exactly as wide as the lanes it spans.
+        <div
+          className="lanes"
+          ref={lanesRef}
+          style={{ gridTemplateColumns: `repeat(${LANES_LEFT_TO_RIGHT.length}, minmax(0, 1fr))` }}
+        >
+          {showTitles && (
+            <LaneTitleRow
+              titles={titles}
+              canEdit={canEdit}
+              lanesRef={lanesRef}
+              onSave={onSaveTitles}
+            />
+          )}
+          {LANES_LEFT_TO_RIGHT.map((lane, column) => {
             const inLane = assignedSwimmers.filter((s) => lanes.get(s.swimmer_id) === lane)
             return (
               <div
                 key={lane}
                 className={dragOverLane === lane ? 'lane drag-over' : 'lane'}
+                style={{ gridRow: 2, gridColumn: column + 1 }}
                 onDragOver={(event) => handleDragOver(event, lane)}
                 onDragLeave={handleDragLeave}
                 onDrop={(event) => handleDrop(event, lane)}

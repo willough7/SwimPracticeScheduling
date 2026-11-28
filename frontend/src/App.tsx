@@ -6,12 +6,14 @@ import {
   deleteSwimmer,
   errorMessage,
   getPracticeConflicts,
+  getLaneTitles,
   getPracticeLanes,
   getPractices,
   getCurrentAdmin,
   getPracticeSwimmers,
   getSwimmers,
   logout,
+  saveLaneTitles,
   setSwimmerLane,
   unassignSwimmer,
   weekExportUrl,
@@ -33,7 +35,15 @@ import SwimmerForm from './components/SwimmerForm'
 import SwimmerPanel from './components/SwimmerPanel'
 import { LANES } from './labels'
 import { toDateString } from './time'
-import type { Day, PanelMode, Practice, PracticeConflicts, Swimmer, SwimmerStatus } from './types'
+import type {
+  Day,
+  LaneTitle,
+  PanelMode,
+  Practice,
+  PracticeConflicts,
+  Swimmer,
+  SwimmerStatus,
+} from './types'
 import './App.css'
 
 // Which pop-up is open, if any. Each kind carries only the data it needs:
@@ -89,6 +99,11 @@ function App() {
     practiceId: number
     lanes: Map<number, number>
   } | null>(null)
+  // Titles over the lanes of one practice, loaded with its lane spots
+  const [laneTitles, setLaneTitles] = useState<{
+    practiceId: number
+    titles: LaneTitle[]
+  } | null>(null)
   // practice_id -> ids of the swimmers assigned to it, for the selected day's practices
   const [assignments, setAssignments] = useState<Map<number, number[]>>(new Map())
   // Swimmers with an assign/unassign request still in flight (their cards are disabled)
@@ -101,9 +116,11 @@ function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null)
   const [error, setError] = useState<string | null>(null)
   // Set while printing a day: its practices' lanes (practice_id -> swimmer_id -> lane)
+  // and lane titles (practice_id -> titles)
   const [printJob, setPrintJob] = useState<{
     day: Day
     lanes: Map<number, Map<number, number>>
+    titles: Map<number, LaneTitle[]>
   } | null>(null)
 
   // Only admins can create, edit, assign, or move swimmers between lanes.
@@ -215,12 +232,17 @@ function App() {
 
     async function loadLanes(practiceId: number) {
       try {
-        const placements = await getPracticeLanes(practiceId)
+        // Both requests at once
+        const [placements, titles] = await Promise.all([
+          getPracticeLanes(practiceId),
+          getLaneTitles(practiceId),
+        ])
         if (!ignore) {
           setLanePlacements({
             practiceId,
             lanes: new Map(placements.map((p) => [p.swimmer_id, p.lane])),
           })
+          setLaneTitles({ practiceId, titles })
         }
       } catch (err) {
         if (!ignore) {
@@ -280,6 +302,9 @@ function App() {
     lanePlacements !== null && lanePlacements.practiceId === selectedPracticeId
       ? lanePlacements.lanes
       : null
+
+  const titlesForSelected =
+    laneTitles !== null && laneTitles.practiceId === selectedPracticeId ? laneTitles.titles : null
 
   // Only use conflict results that belong to the practice selected right now.
   // Just after a click, `conflicts` still holds the previous practice's results
@@ -419,6 +444,21 @@ function App() {
         next.delete(swimmerId)
         return next
       })
+    }
+  }
+
+  // Saves the selected practice's lane titles (the whole list at once).
+  // Never throws: errors are shown in the error bar, and the old titles stay.
+  async function handleSaveLaneTitles(titles: LaneTitle[]) {
+    if (selectedPracticeId === null) {
+      return
+    }
+    const practiceId = selectedPracticeId
+    try {
+      const saved = await saveLaneTitles(practiceId, titles)
+      setLaneTitles({ practiceId, titles: saved })
+    } catch (err) {
+      handleError(err)
     }
   }
 
@@ -610,16 +650,18 @@ function App() {
   // practice that's open, so first load them for all of the day's practices.
   async function handlePrintDay() {
     try {
-      const placements = await Promise.all(
-        practices.map((practice) => getPracticeLanes(practice.practice_id)),
-      )
+      const [placements, titleLists] = await Promise.all([
+        Promise.all(practices.map((practice) => getPracticeLanes(practice.practice_id))),
+        Promise.all(practices.map((practice) => getLaneTitles(practice.practice_id))),
+      ])
       const lanes = new Map(
         practices.map((practice, i) => [
           practice.practice_id,
           new Map(placements[i].map((p) => [p.swimmer_id, p.lane])),
         ]),
       )
-      setPrintJob({ day: selectedDay, lanes })
+      const titles = new Map(practices.map((practice, i) => [practice.practice_id, titleLists[i]]))
+      setPrintJob({ day: selectedDay, lanes, titles })
     } catch (err) {
       handleError(err)
     }
@@ -795,6 +837,8 @@ function App() {
               practice={selectedPractice}
               assignedSwimmers={assignedSwimmers}
               lanes={lanesForSelected}
+              titles={titlesForSelected}
+              onSaveTitles={handleSaveLaneTitles}
               statuses={statuses}
               canEdit={canEdit}
               pendingIds={pendingSwimmerIds}
@@ -916,6 +960,7 @@ function App() {
         swimmers={swimmers}
         assignments={assignments}
         lanes={printJob.lanes}
+        titles={printJob.titles}
       />
     )}
     </>
