@@ -38,3 +38,6 @@ Thumbs.db
 
 # Windows
 desktop.ini
+
+# Local SQLite database: real swimmer data
+*.db

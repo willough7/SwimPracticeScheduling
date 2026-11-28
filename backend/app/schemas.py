@@ -1,7 +1,7 @@
 from typing import Annotated
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from datetime import time, date
-from app.models import WeightsGroup, Day
+from app.models import WeightsGroup, Day, LANE_COUNT
 
 class SwimmerCreate(BaseModel):
     first_name: str = Field(min_length=1)
@@ -35,7 +35,6 @@ class PracticeConflictsOut(BaseModel):
     conflict: list[int]
     unknown: list[int]
 
-LANE_COUNT = 8
 
 class LaneUpdate(BaseModel):
     # A lane number from 1 to LANE_COUNT, or None to take the swimmer out of their lane
