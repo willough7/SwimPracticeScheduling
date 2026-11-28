@@ -6,16 +6,19 @@ import {
   deleteSwimmer,
   errorMessage,
   getPracticeConflicts,
+  getLaneTitles,
   getPracticeLanes,
   getPractices,
   getCurrentAdmin,
   getPracticeSwimmers,
   getSwimmers,
   logout,
+  saveLaneTitles,
   setSwimmerLane,
   unassignSwimmer,
   weekExportUrl,
 } from './api'
+import AdminAccounts from './components/AdminAccounts'
 import ContextMenu from './components/ContextMenu'
 import type { MenuItem } from './components/ContextMenu'
 import DayTabs from './components/DayTabs'
@@ -25,13 +28,22 @@ import Modal from './components/Modal'
 import PracticeForm from './components/PracticeForm'
 import PracticeSummary from './components/PracticeSummary'
 import PrintDay from './components/PrintDay'
+import ScheduleFilter from './components/ScheduleFilter'
 import ScheduleView from './components/ScheduleView'
 import SwimmerDetails from './components/SwimmerDetails'
 import SwimmerForm from './components/SwimmerForm'
 import SwimmerPanel from './components/SwimmerPanel'
 import { LANES } from './labels'
 import { toDateString } from './time'
-import type { Day, PanelMode, Practice, PracticeConflicts, Swimmer, SwimmerStatus } from './types'
+import type {
+  Day,
+  LaneTitle,
+  PanelMode,
+  Practice,
+  PracticeConflicts,
+  Swimmer,
+  SwimmerStatus,
+} from './types'
 import './App.css'
 
 // Which pop-up is open, if any. Each kind carries only the data it needs:
@@ -43,6 +55,7 @@ type DialogState =
   | { kind: 'edit-swimmer'; swimmerId: number }
   | { kind: 'edit-practice'; practiceId: number }
   | { kind: 'login' }
+  | { kind: 'admins' }
   | null
 
 // An open right-click menu: where it is and what's in it
@@ -76,6 +89,8 @@ function App() {
   const [selectedDay, setSelectedDay] = useState<Day>(today())
   const [practices, setPractices] = useState<Practice[]>([])
   const [selectedPracticeId, setSelectedPracticeId] = useState<number | null>(null)
+  // The swimmer picked in the search under the schedule, or null to show every practice
+  const [filterSwimmerId, setFilterSwimmerId] = useState<number | null>(null)
   // Clicked once = 'assign', double-clicked = 'lanes'
   const [practiceView, setPracticeView] = useState<'assign' | 'lanes'>('assign')
   // Lane spots for one practice (swimmer_id -> lane), loaded when its lanes open.
@@ -83,6 +98,11 @@ function App() {
   const [lanePlacements, setLanePlacements] = useState<{
     practiceId: number
     lanes: Map<number, number>
+  } | null>(null)
+  // Titles over the lanes of one practice, loaded with its lane spots
+  const [laneTitles, setLaneTitles] = useState<{
+    practiceId: number
+    titles: LaneTitle[]
   } | null>(null)
   // practice_id -> ids of the swimmers assigned to it, for the selected day's practices
   const [assignments, setAssignments] = useState<Map<number, number[]>>(new Map())
@@ -96,9 +116,11 @@ function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null)
   const [error, setError] = useState<string | null>(null)
   // Set while printing a day: its practices' lanes (practice_id -> swimmer_id -> lane)
+  // and lane titles (practice_id -> titles)
   const [printJob, setPrintJob] = useState<{
     day: Day
     lanes: Map<number, Map<number, number>>
+    titles: Map<number, LaneTitle[]>
   } | null>(null)
 
   // Only admins can create, edit, assign, or move swimmers between lanes.
@@ -210,12 +232,17 @@ function App() {
 
     async function loadLanes(practiceId: number) {
       try {
-        const placements = await getPracticeLanes(practiceId)
+        // Both requests at once
+        const [placements, titles] = await Promise.all([
+          getPracticeLanes(practiceId),
+          getLaneTitles(practiceId),
+        ])
         if (!ignore) {
           setLanePlacements({
             practiceId,
             lanes: new Map(placements.map((p) => [p.swimmer_id, p.lane])),
           })
+          setLaneTitles({ practiceId, titles })
         }
       } catch (err) {
         if (!ignore) {
@@ -249,6 +276,23 @@ function App() {
   const selectedPractice =
     practices.find((practice) => practice.practice_id === selectedPracticeId) ?? null
 
+  // The swimmer the schedule is filtered to. Looked up by id on every render, so
+  // if that swimmer is deleted this becomes null and the schedule shows everything again.
+  const filterSwimmer =
+    filterSwimmerId === null
+      ? null
+      : (swimmers.find((swimmer) => swimmer.swimmer_id === filterSwimmerId) ?? null)
+
+  // The practices drawn on the schedule: all of the day's, or only the filtered
+  // swimmer's. `assignments` is reloaded whenever the day changes, so this keeps
+  // working as you click through the day tabs.
+  const schedulePractices =
+    filterSwimmer === null
+      ? practices
+      : practices.filter((practice) =>
+          (assignments.get(practice.practice_id) ?? []).includes(filterSwimmer.swimmer_id),
+        )
+
   // What the right side and the bottom panel are showing right now
   const mode: PanelMode =
     selectedPractice === null ? 'browse' : practiceView === 'lanes' ? 'lanes' : 'assign'
@@ -258,6 +302,9 @@ function App() {
     lanePlacements !== null && lanePlacements.practiceId === selectedPracticeId
       ? lanePlacements.lanes
       : null
+
+  const titlesForSelected =
+    laneTitles !== null && laneTitles.practiceId === selectedPracticeId ? laneTitles.titles : null
 
   // Only use conflict results that belong to the practice selected right now.
   // Just after a click, `conflicts` still holds the previous practice's results
@@ -397,6 +444,21 @@ function App() {
         next.delete(swimmerId)
         return next
       })
+    }
+  }
+
+  // Saves the selected practice's lane titles (the whole list at once).
+  // Never throws: errors are shown in the error bar, and the old titles stay.
+  async function handleSaveLaneTitles(titles: LaneTitle[]) {
+    if (selectedPracticeId === null) {
+      return
+    }
+    const practiceId = selectedPracticeId
+    try {
+      const saved = await saveLaneTitles(practiceId, titles)
+      setLaneTitles({ practiceId, titles: saved })
+    } catch (err) {
+      handleError(err)
     }
   }
 
@@ -588,18 +650,34 @@ function App() {
   // practice that's open, so first load them for all of the day's practices.
   async function handlePrintDay() {
     try {
-      const placements = await Promise.all(
-        practices.map((practice) => getPracticeLanes(practice.practice_id)),
-      )
+      const [placements, titleLists] = await Promise.all([
+        Promise.all(practices.map((practice) => getPracticeLanes(practice.practice_id))),
+        Promise.all(practices.map((practice) => getLaneTitles(practice.practice_id))),
+      ])
       const lanes = new Map(
         practices.map((practice, i) => [
           practice.practice_id,
           new Map(placements[i].map((p) => [p.swimmer_id, p.lane])),
         ]),
       )
-      setPrintJob({ day: selectedDay, lanes })
+      const titles = new Map(practices.map((practice, i) => [practice.practice_id, titleLists[i]]))
+      setPrintJob({ day: selectedDay, lanes, titles })
     } catch (err) {
       handleError(err)
+    }
+  }
+
+  // Picking a swimmer in the schedule filter. If the selected practice
+  // isn't one of theirs, deselect it, since it disappears from the schedule.
+  function handleFilterSwimmer(swimmerId: number | null) {
+    setFilterSwimmerId(swimmerId)
+    if (
+      swimmerId !== null &&
+      selectedPracticeId !== null &&
+      !(assignments.get(selectedPracticeId) ?? []).includes(swimmerId)
+    ) {
+      setSelectedPracticeId(null)
+      setPracticeView('assign')
     }
   }
 
@@ -622,6 +700,13 @@ function App() {
       setSelectedPracticeId(practiceId)
       setPracticeView('assign')
     }
+  }
+
+  // Clicking empty space on the schedule closes whatever the right side shows
+  // (practice details or lanes)
+  function handleDeselectPractice() {
+    setSelectedPracticeId(null)
+    setPracticeView('assign')
   }
 
   // Double-click: select the practice and open its lanes
@@ -668,6 +753,9 @@ function App() {
           {canEdit ? (
             <span className="signed-in">
               {admin}
+              <button className="button small" onClick={() => setDialog({ kind: 'admins' })}>
+                Admins
+              </button>
               <button className="button small" onClick={handleLogout}>
                 Log out
               </button>
@@ -693,12 +781,23 @@ function App() {
       <div className="workspace">
         <div className="schedule-column">
           <ScheduleView
-            practices={practices}
+            practices={schedulePractices}
             selectedPracticeId={selectedPracticeId}
             assignedCounts={assignedCounts}
             onSelectPractice={handleSelectPractice}
             onOpenLanes={handleOpenLanes}
             onPracticeContextMenu={handlePracticeContextMenu}
+            onBackgroundClick={handleDeselectPractice}
+            emptyMessage={
+              filterSwimmer === null
+                ? undefined
+                : `${filterSwimmer.first_name} has no practices on this day.`
+            }
+          />
+          <ScheduleFilter
+            swimmers={swimmers}
+            selectedSwimmer={filterSwimmer}
+            onSelect={handleFilterSwimmer}
           />
         </div>
 
@@ -738,6 +837,8 @@ function App() {
               practice={selectedPractice}
               assignedSwimmers={assignedSwimmers}
               lanes={lanesForSelected}
+              titles={titlesForSelected}
+              onSaveTitles={handleSaveLaneTitles}
               statuses={statuses}
               canEdit={canEdit}
               pendingIds={pendingSwimmerIds}
@@ -830,6 +931,18 @@ function App() {
         </Modal>
       )}
 
+      {dialog?.kind === 'admins' && admin !== null && (
+        <Modal title="Admin accounts" onClose={closeDialog}>
+          <AdminAccounts
+            currentAdmin={admin}
+            onLoginEnded={(err) => {
+              setDialog(null)
+              handleError(err)
+            }}
+          />
+        </Modal>
+      )}
+
       {contextMenu !== null && (
         <ContextMenu
           x={contextMenu.x}
@@ -847,6 +960,7 @@ function App() {
         swimmers={swimmers}
         assignments={assignments}
         lanes={printJob.lanes}
+        titles={printJob.titles}
       />
     )}
     </>

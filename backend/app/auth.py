@@ -56,6 +56,17 @@ def end_session(response: Response, token: str | None) -> None:
                            secure=COOKIE_SECURE, samesite="strict")
 
 
+def end_sessions_for(username: str, keep_token: str | None = None) -> None:
+    """Logs an admin out on every device, after their account is deleted or
+    their password is changed. keep_token spares one session: the browser of
+    an admin who just changed their own password."""
+    keep_key = None if keep_token is None else _token_key(keep_token)
+    # list(...) makes a copy, because a dict can't change size while it's being looped over
+    for key, (name, _expires_at) in list(sessions.items()):
+        if (name == username and key != keep_key):
+            del sessions[key]
+
+
 def current_admin(admin_session: str | None = Cookie(default=None)) -> str | None:
     """The logged-in admin's username, or None for everyone else."""
     if (admin_session is None):

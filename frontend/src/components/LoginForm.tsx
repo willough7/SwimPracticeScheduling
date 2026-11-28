@@ -7,8 +7,9 @@ type LoginFormProps = {
   onCancel: () => void
 }
 
-// Admin login. Accounts are made on the server with
-// `python -m app.manage_admins add <username>`, never from here.
+// Admin login. Logged-in admins add other admins with the Admins button;
+// the very first account is made on the server with
+// `python -m app.manage_admins add <username>`.
 function LoginForm({ onLoggedIn, onCancel }: LoginFormProps) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')

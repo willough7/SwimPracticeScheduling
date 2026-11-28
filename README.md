@@ -23,7 +23,9 @@ conflict-free, not to make them for the coach.
   conflict are grayed out, swimmers with no calendar are flagged), then click
   swimmers to assign them
 - **Lanes:** double-click a practice to open its 8 pool lanes and drag assigned
-  swimmers into them (right-click a swimmer to move them without dragging)
+  swimmers into them (right-click a swimmer to move them without dragging).
+  Lanes run 8 to 1, left to right, and a row of lane titles above them can
+  label one lane or stretch across several (drag a title's edge)
 - **Editing:** add and edit swimmers and practices in dialogs, or from
   right-click menus; swimmers upload their own `.ics` calendar from their card
 - **Export and print:** download the whole week as an Excel file (a sheet per
@@ -85,13 +87,18 @@ swimmer's calendar, which is acceptable for a team-sized app).
 | Who | Can |
 |---|---|
 | Anyone | View everything, export/print, upload a swimmer's `.ics` calendar |
-| Logged-in admin | Also create, edit, and delete swimmers and practices, assign swimmers, and arrange lanes |
+| Logged-in admin | Also create, edit, and delete swimmers and practices, assign swimmers, arrange lanes, and manage admin accounts |
 
 The backend enforces this: every create/edit/delete/assign/lane route answers
 `401 "Admin login required"` without an admin session, whatever the frontend shows.
 
 ### Managing admin accounts
-Accounts can only be made on the server, never from the website:
+Logged-in admins manage accounts in the app: the **Admins** button next to
+their username lists every admin, and lets them add admins, change anyone's
+password, and delete any admin except themselves.
+
+The very first account has to be made on the server, since nobody can log in
+before it exists. The same command-line tool also works any time after that:
 
 ```bash
 python -m app.manage_admins add <username>      # create, or change the password
@@ -105,7 +112,7 @@ Run these from the `backend` folder with the virtual environment active.
 you type it; in PowerShell or Command Prompt it's hidden.
 
 Accounts are saved in `backend/admins.json` (git-ignored). Passwords are stored
-only as salted scrypt hashes, and must be at least 10 characters.
+only as salted scrypt hashes. A password can be anything except empty.
 
 ### How logins work
 - `POST /auth/login` with `{"username", "password"}` sets an `admin_session`
@@ -178,6 +185,21 @@ is rejected with 400 and never replaces a good one.
 - Taking a swimmer out of their lane keeps them assigned. Unassigning them, or deleting the swimmer or practice, removes their lane.
 - Lanes repeat every week, like assignments.
 
+### Lane titles
+A title labels one lane or several lanes side by side, like a merged cell
+(`"Distance"` over lanes 6-8). Each practice has its own.
+
+| Method | Path | Does | Success |
+|---|---|---|---|
+| GET | `/practices/{practice_id}/lane-titles` | The practice's titles as `{"first_lane", "last_lane", "title"}`, sorted by first lane | 200 |
+| PUT | `/practices/{practice_id}/lane-titles` | Replace all of them with the list sent (`[]` removes them all); returns them as saved | 200 |
+
+- `first_lane` and `last_lane` are 1-8 and both included; `first_lane` can't be after `last_lane`.
+- Titles are trimmed, and must be 1-60 characters. Overlapping titles are 422 `"Lane titles can't overlap"`.
+- PUT sends the whole list because stretching one title can change two at once,
+  and this way the backend never sees a half-finished state.
+- Deleting the practice removes its titles.
+
 ### Conflicts
 Practices repeat weekly ("Tuesday 1:30-3:00"), but class calendars have real
 dates, so the conflicts endpoint needs a `week`. Any date in the week works;
@@ -202,10 +224,28 @@ GET /practices/3/conflicts?week=2026-11-11
 }
 ```
 
+### Admin accounts
+Admins only: all of these answer 401 without an admin login.
+
+| Method | Path | Does | Success |
+|---|---|---|---|
+| GET | `/admins` | Every admin's username, sorted | 200 |
+| POST | `/admins` | Create an admin: `{"username", "password"}` | 201 |
+| PUT | `/admins/{username}/password` | Change an admin's password: `{"password"}` | 204 |
+| DELETE | `/admins/{username}` | Delete an admin | 204 |
+
+- Usernames ignore case and surrounding spaces, as at login.
+- Creating a username that already exists is `409`, so it can't silently
+  change that admin's password.
+- Changing a password logs that admin out everywhere. Changing your own keeps
+  the browser you did it from logged in.
+- Deleting an admin logs them out right away. You can't delete your own account
+  (`400`), which also means there's always at least one admin left.
+
 ### Export
 | Method | Path | Does | Success |
 |---|---|---|---|
-| GET | `/export/week.xlsx?day=1`-`7` | The whole week as an Excel file: a sheet per day, each practice with Lane 1-8 and "Not in a lane" as columns. `day` picks the sheet it opens on (default Monday). | 200 |
+| GET | `/export/week.xlsx?day=1`-`7` | The whole week as an Excel file: a sheet per day, each practice with Lane 8 down to Lane 1 and "Not in a lane" as columns, and its lane titles merged across their lanes in a row above. `day` picks the sheet it opens on (default Monday). | 200 |
 
 The response is sent as a download (`Content-Disposition: attachment`) named
 `practice-schedule.xlsx`. Sheets print landscape, one page wide. Printing a
@@ -217,9 +257,10 @@ single day is done by the frontend's Print day button instead.
 | 200 OK | Successful read | FastAPI default when a route returns normally |
 | 201 Created | New resource created | Set with `status_code=201` on the route |
 | 204 No Content | Success, no response body (deletes) | Set with `status_code=204` on the route |
-| 400 Bad Request | The uploaded file isn't a valid `.ics` calendar | Raised in our code with `HTTPException` (`"File is not a valid .ics calendar"`) |
+| 400 Bad Request | The uploaded file isn't a valid `.ics` calendar, or an admin tried to delete their own account | Raised in our code with `HTTPException` (`"File is not a valid .ics calendar"`, `"You can't delete your own account"`) |
 | 401 Unauthorized | Not logged in as an admin, or wrong login details | Raised by `require_admin` (`"Admin login required"`) and by `/auth/login` |
-| 404 Not Found | The requested item doesn't exist | Raised in our code with `HTTPException` (`"Swimmer not found"`, `"Practice not found"`, `"Swimmer is not assigned to this practice"`). FastAPI also returns a plain `"Not Found"` for URLs with no matching route. |
+| 404 Not Found | The requested item doesn't exist | Raised in our code with `HTTPException` (`"Swimmer not found"`, `"Practice not found"`, `"Swimmer is not assigned to this practice"`, `"Admin not found"`). FastAPI also returns a plain `"Not Found"` for URLs with no matching route. |
+| 409 Conflict | Creating an admin whose username is taken | Raised in our code with `HTTPException` (`"An admin with that username already exists"`) |
 | 422 Unprocessable Entity | Request body, path, or query failed validation (e.g. a missing file or `?week=banana`) | Raised automatically by FastAPI/Pydantic; the route never runs |
 | 500 Internal Server Error | A bug: an unhandled exception in our code | Raised automatically; details appear in the server terminal, not the response |
 

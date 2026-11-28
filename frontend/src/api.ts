@@ -1,6 +1,7 @@
 import type {
   Day,
   LanePlacement,
+  LaneTitle,
   Practice,
   PracticeConflicts,
   PracticeCreate,
@@ -150,6 +151,15 @@ export function getPracticeLanes(practiceId: number) {
   return request<LanePlacement[]>(`/practices/${practiceId}/lanes`)
 }
 
+export function getLaneTitles(practiceId: number) {
+  return request<LaneTitle[]>(`/practices/${practiceId}/lane-titles`)
+}
+
+// Replaces all of the practice's titles; returns them as saved (sorted, trimmed)
+export function saveLaneTitles(practiceId: number, titles: LaneTitle[]) {
+  return request<LaneTitle[]>(`/practices/${practiceId}/lane-titles`, jsonBody('PUT', titles))
+}
+
 // lane is 1-8, or null to take the swimmer out of their lane (they stay assigned)
 export function setSwimmerLane(practiceId: number, swimmerId: number, lane: number | null) {
   return request<void>(
@@ -174,4 +184,28 @@ export function login(username: string, password: string) {
 
 export function logout() {
   return request<void>('/auth/logout', { method: 'POST' })
+}
+
+// Managing admin accounts (admins only). Usernames go in the URL, so
+// encodeURIComponent escapes any characters that would break it, like / or ?.
+
+type AdminAccount = { username: string }
+
+export function getAdmins() {
+  return request<AdminAccount[]>('/admins')
+}
+
+export function createAdmin(username: string, password: string) {
+  return request<AdminAccount>('/admins', jsonBody('POST', { username, password }))
+}
+
+export function changeAdminPassword(username: string, password: string) {
+  return request<void>(
+    `/admins/${encodeURIComponent(username)}/password`,
+    jsonBody('PUT', { password }),
+  )
+}
+
+export function deleteAdmin(username: string) {
+  return request<void>(`/admins/${encodeURIComponent(username)}`, { method: 'DELETE' })
 }
