@@ -8,6 +8,22 @@ const PIXELS_PER_MINUTE = 1
 const DEFAULT_FIRST_HOUR = 6
 const DEFAULT_LAST_HOUR = 20
 
+// How much a practice block shows depends on how tall it is (its length).
+// These are the heights, in pixels, that each layout needs (see .practice in App.css):
+const FULL_HEIGHT = 60 // title, time, and swimmer count on three lines
+const TWO_LINE_HEIGHT = 40 // title and time on two lines
+const ONE_LINE_HEIGHT = 24 // title and time side by side on one line
+// Anything shorter gets one line in smaller text.
+
+type BlockSize = 'full' | 'two-line' | 'one-line' | 'tiny'
+
+function blockSize(height: number): BlockSize {
+  if (height >= FULL_HEIGHT) return 'full'
+  if (height >= TWO_LINE_HEIGHT) return 'two-line'
+  if (height >= ONE_LINE_HEIGHT) return 'one-line'
+  return 'tiny'
+}
+
 type ScheduleViewProps = {
   practices: Practice[]
   selectedPracticeId: number | null
@@ -99,14 +115,20 @@ function ScheduleView({
             const column = columnOf.get(practice.practice_id) ?? 0
             const isSelected = practice.practice_id === selectedPracticeId
             const count = assignedCounts.get(practice.practice_id) ?? 0
+            const height = (end - start) * PIXELS_PER_MINUTE
+            const size = blockSize(height)
+            const timeText = `${formatTime(start)} – ${formatTime(end)}`
+            const countText = `${count} ${count === 1 ? 'swimmer' : 'swimmers'}`
 
             return (
               <button
                 key={practice.practice_id}
-                className={isSelected ? 'practice selected' : 'practice'}
+                className={`practice size-${size}${isSelected ? ' selected' : ''}`}
+                // Hovering shows everything, even what a short block leaves out
+                title={`${practice.practice_title}\n${timeText}\n${countText}`}
                 style={{
                   top: topFor(start),
-                  height: (end - start) * PIXELS_PER_MINUTE,
+                  height,
                   left: `${(column / columnCount) * 100}%`,
                   width: `calc(${100 / columnCount}% - 4px)`,
                 }}
@@ -124,13 +146,19 @@ function ScheduleView({
                   onPracticeContextMenu(practice.practice_id, event.clientX, event.clientY)
                 }}
               >
-                <span className="practice-title">{practice.practice_title}</span>
-                <span className="practice-time">
-                  {formatTime(start)} – {formatTime(end)}
-                </span>
-                <span className="practice-count">
-                  {count} {count === 1 ? 'swimmer' : 'swimmers'}
-                </span>
+                {size === 'full' || size === 'two-line' ? (
+                  <>
+                    <span className="practice-title">{practice.practice_title}</span>
+                    <span className="practice-time">{timeText}</span>
+                    {size === 'full' && <span className="practice-count">{countText}</span>}
+                  </>
+                ) : (
+                  // Too short for stacked lines: title and time share one line
+                  <span className="practice-line">
+                    <span className="practice-title">{practice.practice_title}</span>
+                    <span className="practice-time"> · {timeText}</span>
+                  </span>
+                )}
               </button>
             )
           })}

@@ -133,6 +133,58 @@
   font-size: 12px;
 }
 
+/* Every line of a practice block stays on one line, cut off with "…" if it's
+   too wide. If a long title wrapped onto a second line, the block would need
+   more height than its layout allows for (the sizes in ScheduleView.tsx). */
+.practice-title,
+.practice-time,
+.practice-count,
+.practice-line {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+/* Short blocks: less padding, so the text fits the height */
+.practice.size-two-line {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  gap: 1px;
+}
+
+.practice.size-one-line,
+.practice.size-tiny {
+  justify-content: center; /* the single line sits in the middle of the block */
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* The line's own font size sets how tall it is, so keep it no bigger than the title */
+.practice-line {
+  font-size: 14px;
+}
+
+.practice.size-tiny .practice-line {
+  font-size: 12px;
+}
+
+/* Inside .practice-line the title and time are just parts of one line */
+.practice-line .practice-title,
+.practice-line .practice-time {
+  display: inline;
+}
+
+/* Under ~24 minutes: one line in smaller text */
+.practice.size-tiny .practice-title {
+  font-size: 12px;
+}
+
+.practice.size-tiny .practice-time {
+  font-size: 11px;
+}
+
 /* Swimmer panel (bottom, resizable) */
 
 .swimmer-panel {
