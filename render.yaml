@@ -1,0 +1,27 @@
+# Render Blueprint: the production server, described in a file so Render can
+# set it up from the repo (Render dashboard > New > Blueprint).
+services:
+  - type: web
+    name: swim-practice-scheduler
+    runtime: python        # Render's Python environment also has Node, for the frontend build
+    plan: free
+    region: ohio           # same place as the Supabase database (us-east-2), so queries are quick
+    branch: main           # every push to main deploys
+    # Build: turn the frontend into plain files (frontend/dist), then install the backend
+    buildCommand: >-
+      cd frontend && npm ci && npm run build &&
+      cd ../backend && pip install -r requirements.txt
+    # Start: bring the database up to date, then run the site.
+    # --forwarded-allow-ips: trust Render's proxy, which handles HTTPS in front
+    # of the app, to say the request really came in over https.
+    startCommand: >-
+      cd backend && alembic upgrade head &&
+      uvicorn app.production:app --host 0.0.0.0 --port $PORT --forwarded-allow-ips '*'
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10     # the same as on your computer
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false        # a secret: typed into the Render dashboard, never stored here
