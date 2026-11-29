@@ -23,10 +23,11 @@ import json
 import sys
 from pathlib import Path
 
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from app import admin_accounts
-from app.db import Base, SessionLocal, engine
+from app.db import SessionLocal, engine
 from app.models import Admin
 
 # Where admin accounts were kept before the database
@@ -54,9 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("import-json", help="copy accounts from the old admins.json file")
     args = parser.parse_args(argv)
 
-    # This may run before the server ever has (to make the first account),
-    # so create the tables if they don't exist yet
-    Base.metadata.create_all(engine)
+    # The tables come from the migrations. On a brand-new database they haven't
+    # been run yet, so say what to do instead of crashing with a SQL error.
+    if (not inspect(engine).has_table("admins")):
+        print("The database has no tables yet. From the backend folder, run:\n"
+              "    alembic upgrade head\n"
+              "then try this again.")
+        return 1
     with SessionLocal() as db:
         return run_command(args, db)
 

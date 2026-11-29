@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from datetime import date
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, UploadFile
@@ -8,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.schemas import (SwimmerCreate, SwimmerOut, PracticeCreate, PracticeOut, PracticeConflictsOut,
                          LaneUpdate, LanePlacementOut, LoginRequest, AdminOut,
                          AdminCreate, PasswordChange, AdminAccountOut, LaneTitleData)
-from app.db import Base, engine, get_db
+from app.db import get_db
 from app.models import Swimmer, Practice, Day, Assignment, LaneTitle
 from app.ics_parser import parse_calendar, monday_of
 from app.conflicts import get_swimmers_status_for_practice
@@ -17,15 +16,9 @@ from app import admin_accounts
 from app.auth import current_admin, require_admin, start_session, end_session, end_sessions_for
 
 
-# Code before `yield` runs once when the server starts, code after it when it stops.
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Create any tables that don't exist yet (it leaves existing ones and their
-    # data alone). Alembic migrations will take over this job later.
-    Base.metadata.create_all(engine)
-    yield
-
-app = FastAPI(title="Swim Practice Scheduler", lifespan=lifespan)
+# The tables are created and updated by Alembic migrations, not by the app:
+# run `alembic upgrade head` (from backend/) before starting the server.
+app = FastAPI(title="Swim Practice Scheduler")
 
 def swimmer_to_swimmerout(swimmer: Swimmer) -> SwimmerOut:
     return SwimmerOut(

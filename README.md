@@ -50,17 +50,19 @@ conflict-free, not to make them for the coach.
 ```
 backend/
   app/
-    models.py       # core dataclasses: Swimmer, Practice, Assignment, SwimmerStatuses
+    db.py           # database connection (DATABASE_URL) and the get_db session dependency
+    models.py       # the database tables: Swimmer, Practice, Assignment, LaneTitle, Admin
     ics_parser.py   # turns .ics data (uploaded bytes or a file) into busy time blocks
     intervals.py    # merging time blocks and detecting overlaps
     conflicts.py    # sorts swimmers into available / conflict / unknown for a practice
     schemas.py      # API request/response shapes (Pydantic)
-    storage.py      # data storage (in-memory for now, database later)
     export.py       # builds the Excel workbook
     auth.py         # login sessions, the session cookie, and require_admin
     admin_accounts.py  # admin usernames and password hashes (admins table)
     manage_admins.py   # command-line tool to add, remove, and list admins
     main.py         # FastAPI app and routes
+  migrations/       # Alembic: env.py, and versions/ with one file per change to the tables
+  alembic.ini       # Alembic settings
   tests/            # pytest suite, one file per module or API resource
     fixtures/       # small made-up .ics calendars (real ones hold student data)
 frontend/
@@ -279,6 +281,7 @@ source .venv/Scripts/activate    # Windows (Git Bash)
 source .venv/bin/activate        # macOS / Linux
 pip install -r requirements.txt
 
+alembic upgrade head             # create or update the database tables
 python -m app.manage_admins add <username>   # first time only: create an admin account
 fastapi dev app/main.py          # API at http://127.0.0.1:8000, docs at /docs
 pytest                           # run the test suite
@@ -298,9 +301,22 @@ Open the app at `http://localhost:5173`, not port 8000: Vite forwards every
 request starting with `/api` to the backend, so the browser only ever talks
 to one address.
 
-Because data is kept in memory, **restarting the backend clears everything**,
-and `fastapi dev` restarts itself whenever a backend file changes. Run
-`npm run seed` again afterwards to get test data back.
+Data is saved in `backend/swim.db` (a SQLite file, git-ignored), so it survives
+restarts. To start over, delete `swim.db` and run `alembic upgrade head` again.
+Set `DATABASE_URL` to use another database, such as Postgres in production.
+
+### Changing the tables
+The tables are built by Alembic migrations, not by the app. After changing
+`models.py`, from the `backend` folder:
+
+```bash
+alembic revision --autogenerate -m "add swimmer email"   # writes a migration file
+# read the new file in migrations/versions/ and fix anything it got wrong
+alembic upgrade head                                     # apply it
+```
+
+Commit the migration file with the model change. `pytest` fails
+(`test_migrations_match_the_models`) if a model change has no migration.
 
 ## Status
 In active development. Done: .ics parsing and conflict detection; the API for

@@ -19,7 +19,9 @@ def db() -> Session:
     the test itself (through the session this fixture yields) see the same data.
     """
     engine = make_engine("sqlite://", poolclass=StaticPool)
-    Base.metadata.create_all(engine)   # CREATE TABLE for every class in models.py
+    # CREATE TABLE for every class in models.py. Quicker than running the
+    # migrations for every test; test_migrations.py checks they build the same tables.
+    Base.metadata.create_all(engine)
     TestSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
     # Routes ask for get_db; hand them a session on the test database instead
