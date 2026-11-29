@@ -38,11 +38,10 @@ conflict-free, not to make them for the coach.
 ## Tech stack
 - **Frontend:** React + TypeScript, built and served in development by Vite
 - **Backend:** Python 3.12 + FastAPI, Pydantic for request/response validation
-- **Storage:** in memory for now, so restarting the backend clears all data
-  (admin accounts are the exception: they're saved in `backend/admins.json`)
-- **Database (planned):** PostgreSQL (hosted on Supabase) in production; SQLite
-  for automated tests. Data access will go through an ORM so the two can be
-  swapped by changing the connection URL.
+- **Database:** SQLAlchemy 2.0. Locally a SQLite file (`backend/swim.db`,
+  git-ignored); tests use a fresh in-memory SQLite database each. Production
+  will use PostgreSQL (Supabase), chosen with the `DATABASE_URL` environment
+  variable. Admin login sessions are still kept in memory.
 - **Calendar parsing:** icalendar + recurring-ical-events
 - **Excel export:** openpyxl
 - **Testing:** pytest, FastAPI TestClient; ESLint and TypeScript checks for the frontend
@@ -59,7 +58,7 @@ backend/
     storage.py      # data storage (in-memory for now, database later)
     export.py       # builds the Excel workbook
     auth.py         # login sessions, the session cookie, and require_admin
-    admin_accounts.py  # admin usernames and password hashes (admins.json)
+    admin_accounts.py  # admin usernames and password hashes (admins table)
     manage_admins.py   # command-line tool to add, remove, and list admins
     main.py         # FastAPI app and routes
   tests/            # pytest suite, one file per module or API resource
@@ -111,8 +110,12 @@ Run these from the `backend` folder with the virtual environment active.
 (`python -m app.manage_admins add austin`). In Git Bash the password shows as
 you type it; in PowerShell or Command Prompt it's hidden.
 
-Accounts are saved in `backend/admins.json` (git-ignored). Passwords are stored
-only as salted scrypt hashes. A password can be anything except empty.
+Accounts are saved in the database's `admins` table. Passwords are stored only
+as salted scrypt hashes. A password can be anything except empty.
+
+Accounts used to live in `backend/admins.json`. To copy them into the database
+(hashes and all, so nobody needs a new password), run
+`python -m app.manage_admins import-json`, then delete the file.
 
 ### How logins work
 - `POST /auth/login` with `{"username", "password"}` sets an `admin_session`

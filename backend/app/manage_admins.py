@@ -1,12 +1,15 @@
-"""Manage admin accounts from the command line. There's deliberately no way to
-create an account from the website, so only someone with access to the server
-can make one.
+"""Manage admin accounts from the command line. This is how the very first
+account is made (nobody can log in to the website before one exists); after
+that, logged-in admins can also manage accounts from the website.
 
 Run from the backend folder:
 
     python -m app.manage_admins add <username>      create an account, or change its password
     python -m app.manage_admins remove <username>
     python -m app.manage_admins list
+    python -m app.manage_admins import-json         copy accounts from the old admins.json
+
+It uses the same database as the server (DATABASE_URL, or swim.db by default).
 
 Passwords are typed at a prompt, never on the command line (where they'd end
 up in your shell history). In a normal terminal the typing is hidden. Git Bash
@@ -16,9 +19,18 @@ instead; clear the screen afterwards if anyone is looking.
 
 import argparse
 import getpass
+import json
 import sys
+from pathlib import Path
+
+from sqlalchemy.orm import Session
 
 from app import admin_accounts
+from app.db import Base, SessionLocal, engine
+from app.models import Admin
+
+# Where admin accounts were kept before the database
+OLD_ADMINS_FILE = Path(__file__).resolve().parent.parent / "admins.json"
 
 
 def ask_password(prompt: str) -> str:
@@ -39,7 +51,17 @@ def main(argv: list[str] | None = None) -> int:
     remove = commands.add_parser("remove", help="delete an admin account")
     remove.add_argument("username")
     commands.add_parser("list", help="show all admin usernames")
+    commands.add_parser("import-json", help="copy accounts from the old admins.json file")
     args = parser.parse_args(argv)
+
+    # This may run before the server ever has (to make the first account),
+    # so create the tables if they don't exist yet
+    Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        return run_command(args, db)
+
+
+def run_command(args: argparse.Namespace, db: Session) -> int:
 
     if (args.command == "add"):
         if (not sys.stdin.isatty()):
@@ -50,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
             print("The passwords don't match. Nothing was saved.")
             return 1
         try:
-            name = admin_accounts.set_password(args.username, password)
+            name = admin_accounts.set_password(db, args.username, password)
         except ValueError as error:
             print(error)
             return 1
@@ -58,14 +80,35 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if (args.command == "remove"):
-        if (admin_accounts.remove_account(args.username)):
+        if (admin_accounts.remove_account(db, args.username)):
             print(f"Removed admin account '{admin_accounts.normalize_username(args.username)}'.")
             return 0
         print("There's no admin account with that username.")
         return 1
 
-    names = sorted(admin_accounts.load_accounts())
+    if (args.command == "import-json"):
+        return import_json(db)
+
+    names = admin_accounts.usernames(db)
     print("\n".join(names) if names else "No admin accounts yet.")
+    return 0
+
+
+def import_json(db: Session) -> int:
+    """Copy accounts from admins.json into the database, hashes and all, so
+    nobody needs a new password. Accounts already in the database are skipped."""
+    if (not OLD_ADMINS_FILE.exists()):
+        print(f"There's no {OLD_ADMINS_FILE.name} to import.")
+        return 1
+    accounts: dict[str, str] = json.loads(OLD_ADMINS_FILE.read_text())   # username -> hash
+    imported = []
+    for username, password_hash in accounts.items():
+        if (not admin_accounts.account_exists(db, username)):
+            db.add(Admin(username=username, password_hash=password_hash))
+            imported.append(username)
+    db.commit()
+    print(f"Imported: {', '.join(imported)}." if imported else "Nothing new to import.")
+    print(f"Once you've checked you can log in, {OLD_ADMINS_FILE.name} can be deleted.")
     return 0
 
 

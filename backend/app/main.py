@@ -74,8 +74,8 @@ def find_assignment(db: Session, practice_id: int, swimmer_id: int) -> Assignmen
 # No lockout after wrong passwords: a deliberate choice (see README), so a
 # strong admin password is what keeps guessing impractical.
 @app.post("/auth/login", response_model=AdminOut)
-def login(data: LoginRequest, response: Response):
-    admin = admin_accounts.check_login(data.username, data.password)
+def login(data: LoginRequest, response: Response, db: Session = Depends(get_db)):
+    admin = admin_accounts.check_login(db, data.username, data.password)
     if (admin is None):
         # Same message for an unknown username and a wrong password, so the
         # response doesn't reveal which usernames exist
@@ -99,42 +99,43 @@ def who_am_i(admin: str | None = Depends(current_admin)):
 # (python -m app.manage_admins) still works too, and is how the first account is made.
 
 @app.get("/admins", response_model=list[AdminAccountOut], dependencies=[Depends(require_admin)])
-def get_admins():
-    return [AdminAccountOut(username=name) for name in sorted(admin_accounts.load_accounts())]
+def get_admins(db: Session = Depends(get_db)):
+    return [AdminAccountOut(username=name) for name in admin_accounts.usernames(db)]
 
 @app.post("/admins", status_code=201, response_model=AdminAccountOut, dependencies=[Depends(require_admin)])
-def create_admin(data: AdminCreate):
+def create_admin(data: AdminCreate, db: Session = Depends(get_db)):
     name = admin_accounts.normalize_username(data.username)
     if (name == ""):
         # min_length=1 lets "   " through, but it's empty once the spaces are trimmed
         raise HTTPException(status_code=422, detail="The username can't be empty")
-    if (name in admin_accounts.load_accounts()):
+    if (admin_accounts.account_exists(db, name)):
         # 409 Conflict: without this check, "creating" would silently change
         # the existing admin's password
         raise HTTPException(status_code=409, detail="An admin with that username already exists")
-    admin_accounts.set_password(name, data.password)
+    admin_accounts.set_password(db, name, data.password)
     return AdminAccountOut(username=name)
 
 @app.put("/admins/{username}/password", status_code=204)
 def change_admin_password(username: str, data: PasswordChange,
                           admin: str = Depends(require_admin),
-                          admin_session: str | None = Cookie(default=None)):
+                          admin_session: str | None = Cookie(default=None),
+                          db: Session = Depends(get_db)):
     name = admin_accounts.normalize_username(username)
-    if (name not in admin_accounts.load_accounts()):
+    if (not admin_accounts.account_exists(db, name)):
         raise HTTPException(status_code=404, detail="Admin not found")
-    admin_accounts.set_password(name, data.password)
+    admin_accounts.set_password(db, name, data.password)
     # Logins made with the old password stop working. If you changed your own
     # password, the browser you did it from stays logged in.
     end_sessions_for(name, keep_token=admin_session if (name == admin) else None)
 
 @app.delete("/admins/{username}", status_code=204)
-def delete_admin(username: str, admin: str = Depends(require_admin)):
+def delete_admin(username: str, admin: str = Depends(require_admin), db: Session = Depends(get_db)):
     name = admin_accounts.normalize_username(username)
     # Blocking this also means there's always at least one admin left:
     # whoever is deleting is logged in, so their account still exists.
     if (name == admin):
         raise HTTPException(status_code=400, detail="You can't delete your own account")
-    if (not admin_accounts.remove_account(name)):
+    if (not admin_accounts.remove_account(db, name)):
         raise HTTPException(status_code=404, detail="Admin not found")
     # Without this, a deleted admin would stay logged in until their session ran out
     end_sessions_for(name)
