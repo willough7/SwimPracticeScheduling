@@ -32,8 +32,7 @@ conflict-free, not to make them for the coach.
   day, lanes as columns), or print one day's practices
 - **Admin login:** admins create and edit; everyone else can view and upload
   calendars without an account
-- **Planned:** a database, so data survives restarts; per-week overrides for
-  meets and holidays
+- **Planned:** per-week overrides for meets and holidays
 
 ## Tech stack
 - **Frontend:** React + TypeScript, built and served in development by Vite
@@ -339,6 +338,7 @@ TEST_DATABASE_URL="postgresql://..." pytest
 
 ## Status
 In active development. Done: .ics parsing and conflict detection; the API for
-swimmers, practices, calendar uploads, assignments, lanes, Excel export, and
-admin login, all covered by tests; and the React frontend described under
-Features. Next: the database, so data survives restarts.
+swimmers, practices, calendar uploads, assignments, lanes, lane titles, Excel
+export, and admin login, all covered by tests; the React frontend described
+under Features; and the database (SQLAlchemy, Alembic migrations, PostgreSQL on
+Supabase for production). Next: deploying the backend and frontend.
