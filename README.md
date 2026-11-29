@@ -318,6 +318,25 @@ alembic upgrade head                                     # apply it
 Commit the migration file with the model change. `pytest` fails
 (`test_migrations_match_the_models`) if a model change has no migration.
 
+### PostgreSQL (production)
+Production uses Postgres on Supabase. The connection string goes in
+`backend/.env` (git-ignored; copy `backend/.env.example`), as `DATABASE_URL`.
+Use Supabase's **Session pooler** string: the direct one only works over
+IPv6, which many networks and hosts don't have. `postgresql://...` is fine
+as it is; `app/db.py` switches it to the psycopg driver.
+
+While `DATABASE_URL` is set, everything run locally (the server, `alembic`,
+`manage_admins`) uses that database, so keep it commented out except when
+working on production on purpose.
+
+The tests normally use SQLite. To run them against Postgres once in a while,
+point `TEST_DATABASE_URL` at an **empty database used only for testing**
+(they wipe every table, and refuse to run on a migrated database):
+
+```bash
+TEST_DATABASE_URL="postgresql://..." pytest
+```
+
 ## Status
 In active development. Done: .ics parsing and conflict detection; the API for
 swimmers, practices, calendar uploads, assignments, lanes, Excel export, and

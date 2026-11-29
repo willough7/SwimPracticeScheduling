@@ -7,16 +7,44 @@ Base:    every table class in models.py inherits from this
 
 import os
 from collections.abc import Iterator
+from pathlib import Path
 
+from dotenv import load_dotenv
 from sqlalchemy import Engine, MetaData, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-# SQLite file in backend/ by default; production sets DATABASE_URL to Postgres
-DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./swim.db")
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+# Settings that differ between computers, like the production database's
+# password, go in backend/.env (git ignores it; see .env.example). This copies
+# them into os.environ. A real environment variable with the same name wins.
+load_dotenv(BACKEND_DIR / ".env")
+
+
+def normalize_url(url: str) -> str:
+    """Supabase and most hosts hand out "postgresql://..." (or "postgres://...").
+    SQLAlchemy reads that as "use the psycopg2 driver", but this project uses
+    psycopg (version 3), so say so: "postgresql+psycopg://..."."""
+    for prefix in ("postgres://", "postgresql://"):
+        if (url.startswith(prefix)):
+            return "postgresql+psycopg://" + url.removeprefix(prefix)
+    return url
+
+
+# Postgres in production (DATABASE_URL). Otherwise backend/swim.db: an absolute
+# path, so it's the same file whichever folder a command is run from.
+DATABASE_URL = normalize_url(
+    os.environ.get("DATABASE_URL") or f"sqlite:///{(BACKEND_DIR / 'swim.db').as_posix()}")
 
 
 def make_engine(url: str, **kwargs) -> Engine:
-    """Tests call this too, with their own in-memory database."""
+    """Tests call this too, with their own database."""
+    url = normalize_url(url)
+    if (url.startswith("postgresql")):
+        # Hosted databases close connections that sit idle. pre_ping checks a
+        # pooled connection still works before handing it out (and replaces
+        # it if not), instead of the next request failing.
+        kwargs.setdefault("pool_pre_ping", True)
     if (url.startswith("sqlite")):
         # FastAPI runs routes on several threads, and SQLite refuses by
         # default to share a connection between threads
