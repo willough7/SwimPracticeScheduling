@@ -336,6 +336,25 @@ point `TEST_DATABASE_URL` at an **empty database used only for testing**
 TEST_DATABASE_URL="postgresql://..." pytest
 ```
 
+## Deployment
+The app runs as one Render web service, set up from `render.yaml` (Render
+dashboard > New > Blueprint, then pick this repo). Every push to `main`
+deploys.
+
+- **Build:** `npm run build` turns the frontend into plain files in
+  `frontend/dist`, then the backend's packages are installed.
+- **Start:** `alembic upgrade head` brings the database up to date, then
+  uvicorn runs `app/production.py`: the API under `/api`, and the built
+  frontend for everything else (`app/site.py`). One address for both, so the
+  frontend's `/api/...` requests and the login cookie work as in development.
+- **Region:** Ohio, the same place as the Supabase database (`us-east-2`).
+  Keep them together: every request makes several database queries.
+- **`DATABASE_URL`** is set in the Render dashboard (Environment), never in the repo.
+
+On Render's free plan the service stops after 15 minutes without visits, and
+the next visit waits about a minute while it starts again. Restarting also
+ends admin logins, which are kept in memory.
+
 ## Status
 In active development. Done: .ics parsing and conflict detection; the API for
 swimmers, practices, calendar uploads, assignments, lanes, lane titles, Excel
