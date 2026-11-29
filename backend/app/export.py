@@ -14,8 +14,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from app.models import Assignment, Day, LaneTitle, Practice, Swimmer
-from app.schemas import LANE_COUNT
+from app.models import LANE_COUNT, Day, LaneTitle, Practice
 
 # Lanes run 8 down to 1, left to right, like the app's lanes view
 COLUMN_HEADERS = [f"Lane {lane}" for lane in range(LANE_COUNT, 0, -1)] + ["Not in a lane"]
@@ -44,9 +43,7 @@ def format_time(t: time) -> str:
     return f"{hour}:{t.minute:02d} {period}"
 
 
-def practice_columns(practice: Practice, swimmers: dict[int, Swimmer],
-                     assignments: Iterable[Assignment],
-                     lanes: dict[Assignment, int]) -> list[list[str]]:
+def practice_columns(practice: Practice) -> list[list[str]]:
     """Swimmer names for each column: lanes 8 down to 1, then assigned swimmers with no lane.
 
     Names are sorted by last name within each column, so a printed sheet is
@@ -54,13 +51,14 @@ def practice_columns(practice: Practice, swimmers: dict[int, Swimmer],
     """
     columns: list[list[str]] = [[] for _ in range(COLUMN_COUNT)]
 
-    assigned = [swimmers[a.swimmer_id] for a in assignments if a.practice_id == practice.practice_id]
-    assigned.sort(key=lambda s: (s.last_name.lower(), s.first_name.lower()))
+    # practice.assignments: this practice's assignment rows, each with its
+    # swimmer (assignment.swimmer) and lane (None = not in a lane)
+    assignments = sorted(practice.assignments,
+                         key=lambda a: (a.swimmer.last_name.lower(), a.swimmer.first_name.lower()))
 
-    for swimmer in assigned:
-        lane = lanes.get(Assignment(swimmer_id=swimmer.swimmer_id, practice_id=practice.practice_id))
-        index = NOT_IN_LANE_INDEX if lane is None else lane_index(lane)
-        columns[index].append(f"{swimmer.first_name} {swimmer.last_name}")
+    for assignment in assignments:
+        index = NOT_IN_LANE_INDEX if assignment.lane is None else lane_index(assignment.lane)
+        columns[index].append(f"{assignment.swimmer.first_name} {assignment.swimmer.last_name}")
 
     return columns
 
@@ -129,18 +127,12 @@ def write_practice(sheet: Worksheet, row: int, practice: Practice,
     return row + height
 
 
-def build_week_workbook(practices: Iterable[Practice], swimmers: dict[int, Swimmer],
-                        assignments: Iterable[Assignment],
-                        lanes: dict[Assignment, int],
-                        lane_titles: dict[int, list[LaneTitle]] | None = None,
-                        open_on: Day = Day.MONDAY) -> bytes:
+def build_week_workbook(practices: Iterable[Practice], open_on: Day = Day.MONDAY) -> bytes:
     """The whole week as an .xlsx file: a sheet for each day, Monday to Sunday.
 
     `open_on` is the day whose sheet is showing when the file is opened.
     """
     practices = list(practices)
-    assignments = list(assignments)
-    lane_titles = lane_titles or {}
 
     workbook = Workbook()
     workbook.remove(workbook.active)   # start empty; a sheet is added for each day below
@@ -170,9 +162,10 @@ def build_week_workbook(practices: Iterable[Practice], swimmers: dict[int, Swimm
 
         row = 3
         for practice in day_practices:
-            columns = practice_columns(practice, swimmers, assignments, lanes)
-            titles = lane_titles.get(practice.practice_id, [])
-            row = write_practice(sheet, row, practice, columns, titles) + 1   # blank row between practices
+            columns = practice_columns(practice)
+            # practice.lane_titles comes sorted by first lane (order_by in models.py)
+            row = write_practice(sheet, row, practice, columns,
+                                 list(practice.lane_titles)) + 1   # blank row between practices
 
     # Sheets are in Day order, so Monday (1) is sheet 0. Excel also expects the
     # sheet it opens on to be marked as the selected tab.

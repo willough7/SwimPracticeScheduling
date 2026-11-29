@@ -1,6 +1,11 @@
-import type { Day, WeightsGroup } from './types'
+import type { Day, Swimmer, WeightsGroup } from './types'
 
 // Display names for backend values, shared by every component that shows them.
+
+// "Mia Hughes"
+export function fullName(swimmer: Swimmer) {
+  return `${swimmer.first_name} ${swimmer.last_name}`
+}
 
 export const WEIGHTS_GROUP_LABELS: Record<WeightsGroup, string> = {
   THREE_DAY_A: '3-day A',

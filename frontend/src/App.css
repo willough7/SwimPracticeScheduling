@@ -133,6 +133,58 @@
   font-size: 12px;
 }
 
+/* Every line of a practice block stays on one line, cut off with "…" if it's
+   too wide. If a long title wrapped onto a second line, the block would need
+   more height than its layout allows for (the sizes in ScheduleView.tsx). */
+.practice-title,
+.practice-time,
+.practice-count,
+.practice-line {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+/* Short blocks: less padding, so the text fits the height */
+.practice.size-two-line {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  gap: 1px;
+}
+
+.practice.size-one-line,
+.practice.size-tiny {
+  justify-content: center; /* the single line sits in the middle of the block */
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* The line's own font size sets how tall it is, so keep it no bigger than the title */
+.practice-line {
+  font-size: 14px;
+}
+
+.practice.size-tiny .practice-line {
+  font-size: 12px;
+}
+
+/* Inside .practice-line the title and time are just parts of one line */
+.practice-line .practice-title,
+.practice-line .practice-time {
+  display: inline;
+}
+
+/* Under ~24 minutes: one line in smaller text */
+.practice.size-tiny .practice-title {
+  font-size: 12px;
+}
+
+.practice.size-tiny .practice-time {
+  font-size: 11px;
+}
+
 /* Swimmer panel (bottom, resizable) */
 
 .swimmer-panel {
@@ -651,12 +703,25 @@
   color: var(--text-h);
 }
 
-.schedule-filter-matches {
+/* Name search with suggestions (NameSearch): the schedule filter and the swimmer panel */
+.name-search {
+  position: relative; /* the suggestion list is positioned against this box */
+  display: flex;
+}
+
+.schedule-filter .name-search {
+  flex: 1; /* fill the schedule column */
+}
+
+.name-search-matches {
   position: absolute;
-  bottom: 100%; /* open upward, above the box */
-  left: 16px;
-  right: 16px;
-  z-index: 10;
+  bottom: 100%; /* open upward: there's always room above both search boxes */
+  left: 0;
+  z-index: 20; /* above the swimmer cards and the schedule */
+  min-width: 100%;
+  width: max-content; /* as wide as the longest name, if that's wider than the box */
+  max-height: 260px;
+  overflow-y: auto;
   margin: 0 0 4px;
   padding: 4px;
   list-style: none;
@@ -666,7 +731,7 @@
   box-shadow: var(--shadow);
 }
 
-.schedule-filter-matches button {
+.name-search-matches button {
   display: block;
   width: 100%;
   padding: 6px 8px;
@@ -680,11 +745,11 @@
   cursor: pointer;
 }
 
-.schedule-filter-matches button.highlighted {
+.name-search-matches button.highlighted {
   background: var(--accent-bg);
 }
 
-.schedule-filter-none {
+.name-search-none {
   padding: 6px 8px;
   font-size: 14px;
 }

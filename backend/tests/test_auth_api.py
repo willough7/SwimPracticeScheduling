@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app import auth, admin_accounts
 from app.main import app
+from app.models import Admin
 
 pytestmark = pytest.mark.real_login
 
@@ -24,12 +25,11 @@ VALID_PRACTICE = {"day": 2, "start_time": "06:00:00", "end_time": "07:30:00",
 
 
 @pytest.fixture(autouse=True)
-def admin_account(tmp_path, monkeypatch):
-    monkeypatch.setattr(admin_accounts, "ADMINS_FILE", tmp_path / "admins.json")
+def admin_account(db, monkeypatch):
     # TestClient talks plain http, and browsers (and httpx) don't send Secure
     # cookies over plain http to a host that isn't localhost
     monkeypatch.setattr(auth, "COOKIE_SECURE", False)
-    admin_accounts.set_password("Admin", PASSWORD)
+    admin_accounts.set_password(db, "Admin", PASSWORD)
 
 def admin_client(username: str = "admin", password: str = PASSWORD) -> TestClient:
     """A client (like a browser) that has logged in as an admin."""
@@ -186,31 +186,31 @@ def test_admin_can_create_edit_assign_and_delete():
     assert admin.delete(f"/practices/{practice_id}").status_code == 204
 
 
-# ---------- Admin accounts file ----------
+# ---------- Admin accounts table ----------
 
-def test_passwords_are_not_stored_in_plain_text():
-    stored = admin_accounts.ADMINS_FILE.read_text()
+def test_passwords_are_not_stored_in_plain_text(db):
+    stored = db.get(Admin, "admin").password_hash
 
     assert PASSWORD not in stored
-    assert '"admin": "scrypt$' in stored
+    assert stored.startswith("scrypt$")
 
 def test_same_password_gets_a_different_hash_each_time():
     # thanks to the random salt
     assert admin_accounts.hash_password(PASSWORD) != admin_accounts.hash_password(PASSWORD)
 
-def test_short_passwords_are_allowed():
-    admin_accounts.set_password("assistant", "a")
+def test_short_passwords_are_allowed(db):
+    admin_accounts.set_password(db, "assistant", "a")
 
     response = TestClient(app).post("/auth/login", json={"username": "assistant", "password": "a"})
 
     assert response.status_code == 200
 
-def test_empty_passwords_are_rejected():
+def test_empty_passwords_are_rejected(db):
     with pytest.raises(ValueError):
-        admin_accounts.set_password("assistant", "")
+        admin_accounts.set_password(db, "assistant", "")
 
-def test_removed_admin_cannot_log_in():
-    admin_accounts.remove_account("admin")
+def test_removed_admin_cannot_log_in(db):
+    admin_accounts.remove_account(db, "admin")
 
     response = TestClient(app).post("/auth/login", json={"username": "admin", "password": PASSWORD})
 
@@ -223,7 +223,7 @@ def can_log_in(username: str, password: str) -> bool:
     response = TestClient(app).post("/auth/login", json={"username": username, "password": password})
     return response.status_code == 200
 
-def test_viewer_cannot_manage_admins():
+def test_viewer_cannot_manage_admins(db):
     viewer = viewer_client()
 
     attempts = [
@@ -236,12 +236,12 @@ def test_viewer_cannot_manage_admins():
     for response in attempts:
         assert response.status_code == 401, response.request.url
     # and nothing changed
-    assert sorted(admin_accounts.load_accounts()) == ["admin"]
+    assert admin_accounts.usernames(db) == ["admin"]
     assert can_log_in("admin", PASSWORD)
 
-def test_list_admins_is_sorted():
-    admin_accounts.set_password("zoe", "pw")
-    admin_accounts.set_password("coach", "pw")
+def test_list_admins_is_sorted(db):
+    admin_accounts.set_password(db, "zoe", "pw")
+    admin_accounts.set_password(db, "coach", "pw")
 
     response = admin_client().get("/admins")
 
@@ -268,14 +268,14 @@ def test_create_admin_that_already_exists_is_409():
     {"username": "", "password": "pw"},
     {"username": "   ", "password": "pw"},
 ])
-def test_create_admin_needs_a_username_and_password(body):
+def test_create_admin_needs_a_username_and_password(body, db):
     response = admin_client().post("/admins", json=body)
 
     assert response.status_code == 422
-    assert sorted(admin_accounts.load_accounts()) == ["admin"]
+    assert admin_accounts.usernames(db) == ["admin"]
 
-def test_change_another_admins_password():
-    admin_accounts.set_password("coach", "old")
+def test_change_another_admins_password(db):
+    admin_accounts.set_password(db, "coach", "old")
 
     response = admin_client().put("/admins/Coach/password", json={"password": "new"})
 
@@ -283,8 +283,8 @@ def test_change_another_admins_password():
     assert not can_log_in("coach", "old")
     assert can_log_in("coach", "new")
 
-def test_changing_a_password_logs_that_admin_out_everywhere():
-    admin_accounts.set_password("coach", "old")
+def test_changing_a_password_logs_that_admin_out_everywhere(db):
+    admin_accounts.set_password(db, "coach", "old")
     coach = admin_client("coach", "old")
 
     admin_client().put("/admins/coach/password", json={"password": "new"})
@@ -302,11 +302,11 @@ def test_changing_your_own_password_keeps_you_logged_in():
     assert other_browser.get("/auth/me").json() == {"username": None}
     assert can_log_in("admin", "new")
 
-def test_change_password_of_unknown_admin_is_404():
+def test_change_password_of_unknown_admin_is_404(db):
     response = admin_client().put("/admins/nobody/password", json={"password": "pw"})
 
     assert response.status_code == 404
-    assert "nobody" not in admin_accounts.load_accounts()   # it didn't create one
+    assert not admin_accounts.account_exists(db, "nobody")   # it didn't create one
 
 def test_change_password_to_empty_is_422():
     response = admin_client().put("/admins/admin/password", json={"password": ""})
@@ -314,14 +314,14 @@ def test_change_password_to_empty_is_422():
     assert response.status_code == 422
     assert can_log_in("admin", PASSWORD)
 
-def test_delete_another_admin_logs_them_out():
-    admin_accounts.set_password("coach", "pw")
+def test_delete_another_admin_logs_them_out(db):
+    admin_accounts.set_password(db, "coach", "pw")
     coach = admin_client("coach", "pw")
 
     response = admin_client().delete("/admins/coach")
 
     assert response.status_code == 204
-    assert sorted(admin_accounts.load_accounts()) == ["admin"]
+    assert admin_accounts.usernames(db) == ["admin"]
     assert not can_log_in("coach", "pw")
     assert coach.get("/auth/me").json() == {"username": None}
     assert coach.post("/swimmers", json=VALID_SWIMMER).status_code == 401

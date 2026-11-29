@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { DragEvent, PointerEvent } from 'react'
 import { droppedSwimmerId, isSwimmerDrag } from '../dragDrop'
-import { WEIGHTS_GROUP_LABELS } from '../labels'
+import { WEIGHTS_GROUP_LABELS, fullName } from '../labels'
 import type { PanelMode, Swimmer, SwimmerStatus, WeightsGroup } from '../types'
+import NameSearch from './NameSearch'
 import SwimmerCard from './SwimmerCard'
 
 const MIN_PANEL_HEIGHT = 120 // enough for the header and one row of cards
@@ -164,12 +165,14 @@ function SwimmerPanel({
             + Swimmer
           </button>
         )}
-        <input
-          type="search"
-          className="swimmer-search"
-          placeholder="Search by name"
+        {/* Typing filters the cards as you go; picking a name from the
+            list fills in the whole name, leaving just that swimmer */}
+        <NameSearch
+          swimmers={swimmers}
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={setSearch}
+          onPick={(swimmer) => setSearch(fullName(swimmer))}
+          placeholder="Search by name"
         />
         <div className="tag-filters" role="group" aria-label="Weights group">
           {WEIGHTS_GROUPS.map((group) => (

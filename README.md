@@ -32,17 +32,15 @@ conflict-free, not to make them for the coach.
   day, lanes as columns), or print one day's practices
 - **Admin login:** admins create and edit; everyone else can view and upload
   calendars without an account
-- **Planned:** a database, so data survives restarts; per-week overrides for
-  meets and holidays
+- **Planned:** per-week overrides for meets and holidays
 
 ## Tech stack
 - **Frontend:** React + TypeScript, built and served in development by Vite
 - **Backend:** Python 3.12 + FastAPI, Pydantic for request/response validation
-- **Storage:** in memory for now, so restarting the backend clears all data
-  (admin accounts are the exception: they're saved in `backend/admins.json`)
-- **Database (planned):** PostgreSQL (hosted on Supabase) in production; SQLite
-  for automated tests. Data access will go through an ORM so the two can be
-  swapped by changing the connection URL.
+- **Database:** SQLAlchemy 2.0. Locally a SQLite file (`backend/swim.db`,
+  git-ignored); tests use a fresh in-memory SQLite database each. Production
+  will use PostgreSQL (Supabase), chosen with the `DATABASE_URL` environment
+  variable. Admin login sessions are still kept in memory.
 - **Calendar parsing:** icalendar + recurring-ical-events
 - **Excel export:** openpyxl
 - **Testing:** pytest, FastAPI TestClient; ESLint and TypeScript checks for the frontend
@@ -51,17 +49,19 @@ conflict-free, not to make them for the coach.
 ```
 backend/
   app/
-    models.py       # core dataclasses: Swimmer, Practice, Assignment, SwimmerStatuses
+    db.py           # database connection (DATABASE_URL) and the get_db session dependency
+    models.py       # the database tables: Swimmer, Practice, Assignment, LaneTitle, Admin
     ics_parser.py   # turns .ics data (uploaded bytes or a file) into busy time blocks
     intervals.py    # merging time blocks and detecting overlaps
     conflicts.py    # sorts swimmers into available / conflict / unknown for a practice
     schemas.py      # API request/response shapes (Pydantic)
-    storage.py      # data storage (in-memory for now, database later)
     export.py       # builds the Excel workbook
     auth.py         # login sessions, the session cookie, and require_admin
-    admin_accounts.py  # admin usernames and password hashes (admins.json)
+    admin_accounts.py  # admin usernames and password hashes (admins table)
     manage_admins.py   # command-line tool to add, remove, and list admins
     main.py         # FastAPI app and routes
+  migrations/       # Alembic: env.py, and versions/ with one file per change to the tables
+  alembic.ini       # Alembic settings
   tests/            # pytest suite, one file per module or API resource
     fixtures/       # small made-up .ics calendars (real ones hold student data)
 frontend/
@@ -111,8 +111,12 @@ Run these from the `backend` folder with the virtual environment active.
 (`python -m app.manage_admins add austin`). In Git Bash the password shows as
 you type it; in PowerShell or Command Prompt it's hidden.
 
-Accounts are saved in `backend/admins.json` (git-ignored). Passwords are stored
-only as salted scrypt hashes. A password can be anything except empty.
+Accounts are saved in the database's `admins` table. Passwords are stored only
+as salted scrypt hashes. A password can be anything except empty.
+
+Accounts used to live in `backend/admins.json`. To copy them into the database
+(hashes and all, so nobody needs a new password), run
+`python -m app.manage_admins import-json`, then delete the file.
 
 ### How logins work
 - `POST /auth/login` with `{"username", "password"}` sets an `admin_session`
@@ -276,6 +280,7 @@ source .venv/Scripts/activate    # Windows (Git Bash)
 source .venv/bin/activate        # macOS / Linux
 pip install -r requirements.txt
 
+alembic upgrade head             # create or update the database tables
 python -m app.manage_admins add <username>   # first time only: create an admin account
 fastapi dev app/main.py          # API at http://127.0.0.1:8000, docs at /docs
 pytest                           # run the test suite
@@ -295,12 +300,45 @@ Open the app at `http://localhost:5173`, not port 8000: Vite forwards every
 request starting with `/api` to the backend, so the browser only ever talks
 to one address.
 
-Because data is kept in memory, **restarting the backend clears everything**,
-and `fastapi dev` restarts itself whenever a backend file changes. Run
-`npm run seed` again afterwards to get test data back.
+Data is saved in `backend/swim.db` (a SQLite file, git-ignored), so it survives
+restarts. To start over, delete `swim.db` and run `alembic upgrade head` again.
+Set `DATABASE_URL` to use another database, such as Postgres in production.
+
+### Changing the tables
+The tables are built by Alembic migrations, not by the app. After changing
+`models.py`, from the `backend` folder:
+
+```bash
+alembic revision --autogenerate -m "add swimmer email"   # writes a migration file
+# read the new file in migrations/versions/ and fix anything it got wrong
+alembic upgrade head                                     # apply it
+```
+
+Commit the migration file with the model change. `pytest` fails
+(`test_migrations_match_the_models`) if a model change has no migration.
+
+### PostgreSQL (production)
+Production uses Postgres on Supabase. The connection string goes in
+`backend/.env` (git-ignored; copy `backend/.env.example`), as `DATABASE_URL`.
+Use Supabase's **Session pooler** string: the direct one only works over
+IPv6, which many networks and hosts don't have. `postgresql://...` is fine
+as it is; `app/db.py` switches it to the psycopg driver.
+
+While `DATABASE_URL` is set, everything run locally (the server, `alembic`,
+`manage_admins`) uses that database, so keep it commented out except when
+working on production on purpose.
+
+The tests normally use SQLite. To run them against Postgres once in a while,
+point `TEST_DATABASE_URL` at an **empty database used only for testing**
+(they wipe every table, and refuse to run on a migrated database):
+
+```bash
+TEST_DATABASE_URL="postgresql://..." pytest
+```
 
 ## Status
 In active development. Done: .ics parsing and conflict detection; the API for
-swimmers, practices, calendar uploads, assignments, lanes, Excel export, and
-admin login, all covered by tests; and the React frontend described under
-Features. Next: the database, so data survives restarts.
+swimmers, practices, calendar uploads, assignments, lanes, lane titles, Excel
+export, and admin login, all covered by tests; the React frontend described
+under Features; and the database (SQLAlchemy, Alembic migrations, PostgreSQL on
+Supabase for production). Next: deploying the backend and frontend.

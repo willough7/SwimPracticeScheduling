@@ -1,9 +1,6 @@
-"""Admin accounts: usernames and hashed passwords, saved in a JSON file.
+"""Admin accounts: usernames and hashed passwords, saved in the admins table.
 
-Only admins log in; everyone else uses the app without an account. The
-accounts live in their own file (admins.json, kept out of git) instead of in
-memory like the rest of the data for now, so logins survive a restart. When
-the database arrives they can move into a table.
+Only admins log in; everyone else uses the app without an account.
 
 Passwords are never stored. Each one is run through scrypt, a hash designed
 to be slow and memory-hungry, with a random salt. Checking a login means
@@ -11,19 +8,19 @@ hashing the typed password the same way and comparing the results. If the
 file ever leaked, an attacker would have to guess passwords one slow hash at
 a time, and the salt stops them from reusing work across accounts.
 
-This module only uses the standard library, so the command-line tool
-(manage_admins.py) can use it without starting the web app.
+Every function that reads or changes accounts takes a database session, so the
+web app (one per request, from get_db) and the command-line tool
+(manage_admins.py, which opens its own) share the same code.
 """
 
 import hashlib
 import hmac
-import json
-import os
 import secrets
-from pathlib import Path
 
-ADMINS_FILE = Path(os.environ.get(
-    "ADMINS_FILE", Path(__file__).resolve().parent.parent / "admins.json"))
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Admin
 
 # scrypt cost settings: about 16 MB of memory and a few dozen milliseconds per
 # hash. Barely noticeable for one login, very expensive for millions of guesses.
@@ -65,18 +62,17 @@ def normalize_username(username: str) -> str:
     return username.strip().lower()
 
 
-def load_accounts() -> dict[str, str]:
-    """username -> password hash"""
-    if (not ADMINS_FILE.exists()):
-        return {}
-    return json.loads(ADMINS_FILE.read_text())
+def usernames(db: Session) -> list[str]:
+    """Every admin's username, sorted."""
+    # select(Admin.username) asks for just that column, so the hashes aren't loaded
+    return list(db.scalars(select(Admin.username).order_by(Admin.username)))
 
 
-def save_accounts(accounts: dict[str, str]) -> None:
-    ADMINS_FILE.write_text(json.dumps(accounts, indent=2, sort_keys=True))
+def account_exists(db: Session, username: str) -> bool:
+    return db.get(Admin, normalize_username(username)) is not None
 
 
-def set_password(username: str, password: str) -> str:
+def set_password(db: Session, username: str, password: str) -> str:
     """Creates the account, or changes its password if it exists. Returns the saved username."""
     name = normalize_username(username)
     if (name == ""):
@@ -85,26 +81,30 @@ def set_password(username: str, password: str) -> str:
     # (the login form won't send an empty one, so it could never be used).
     if (password == ""):
         raise ValueError("The password can't be empty.")
-    accounts = load_accounts()
-    accounts[name] = hash_password(password)
-    save_accounts(accounts)
+    admin = db.get(Admin, name)   # username is the primary key
+    if (admin is None):
+        db.add(Admin(username=name, password_hash=hash_password(password)))
+    else:
+        admin.password_hash = hash_password(password)
+    db.commit()
     return name
 
 
-def remove_account(username: str) -> bool:
+def remove_account(db: Session, username: str) -> bool:
     """Returns False if there was no such account."""
-    accounts = load_accounts()
-    if (accounts.pop(normalize_username(username), None) is None):
+    admin = db.get(Admin, normalize_username(username))
+    if (admin is None):
         return False
-    save_accounts(accounts)
+    db.delete(admin)
+    db.commit()
     return True
 
 
-def check_login(username: str, password: str) -> str | None:
+def check_login(db: Session, username: str, password: str) -> str | None:
     """The admin's username if the password is right, otherwise None."""
     name = normalize_username(username)
-    stored = load_accounts().get(name)
-    if (stored is None):
+    admin = db.get(Admin, name)
+    if (admin is None):
         verify_password(password, _DUMMY_HASH)   # same amount of work either way
         return None
-    return name if verify_password(password, stored) else None
+    return name if verify_password(password, admin.password_hash) else None
