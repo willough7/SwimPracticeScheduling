@@ -651,12 +651,25 @@
   color: var(--text-h);
 }
 
-.schedule-filter-matches {
+/* Name search with suggestions (NameSearch): the schedule filter and the swimmer panel */
+.name-search {
+  position: relative; /* the suggestion list is positioned against this box */
+  display: flex;
+}
+
+.schedule-filter .name-search {
+  flex: 1; /* fill the schedule column */
+}
+
+.name-search-matches {
   position: absolute;
-  bottom: 100%; /* open upward, above the box */
-  left: 16px;
-  right: 16px;
-  z-index: 10;
+  bottom: 100%; /* open upward: there's always room above both search boxes */
+  left: 0;
+  z-index: 20; /* above the swimmer cards and the schedule */
+  min-width: 100%;
+  width: max-content; /* as wide as the longest name, if that's wider than the box */
+  max-height: 260px;
+  overflow-y: auto;
   margin: 0 0 4px;
   padding: 4px;
   list-style: none;
@@ -666,7 +679,7 @@
   box-shadow: var(--shadow);
 }
 
-.schedule-filter-matches button {
+.name-search-matches button {
   display: block;
   width: 100%;
   padding: 6px 8px;
@@ -680,11 +693,11 @@
   cursor: pointer;
 }
 
-.schedule-filter-matches button.highlighted {
+.name-search-matches button.highlighted {
   background: var(--accent-bg);
 }
 
-.schedule-filter-none {
+.name-search-none {
   padding: 6px 8px;
   font-size: 14px;
 }
