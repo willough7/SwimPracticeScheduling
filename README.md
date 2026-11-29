@@ -16,9 +16,13 @@ conflict-free, not to make them for the coach.
 
 ## Features
 - **Schedule:** day-of-week tabs with an hourly calendar of that day's
-  practices (overlapping practices sit side by side)
+  practices (overlapping practices sit side by side; short practices switch
+  to a compact layout, with everything in a hover tooltip). A search under the
+  schedule filters it to one swimmer's practices, so swimmers can click
+  through the days and see when they swim
 - **Swimmer panel:** a resizable bottom panel with name search and filters for
-  weights group and coach-created tags (e.g. 100s, 200s, IM, Distance)
+  weights group and coach-created tags (e.g. 100s, 200s, IM, Distance). Both
+  name searches suggest names as you type (arrow keys, then Enter or Tab)
 - **Assigning:** click a practice to see who can make it (swimmers with a class
   conflict are grayed out, swimmers with no calendar are flagged), then click
   swimmers to assign them
@@ -37,10 +41,11 @@ conflict-free, not to make them for the coach.
 ## Tech stack
 - **Frontend:** React + TypeScript, built and served in development by Vite
 - **Backend:** Python 3.12 + FastAPI, Pydantic for request/response validation
-- **Database:** SQLAlchemy 2.0. Locally a SQLite file (`backend/swim.db`,
-  git-ignored); tests use a fresh in-memory SQLite database each. Production
-  will use PostgreSQL (Supabase), chosen with the `DATABASE_URL` environment
-  variable. Admin login sessions are still kept in memory.
+- **Database:** SQLAlchemy 2.0 with Alembic migrations. Locally a SQLite file
+  (`backend/swim.db`, git-ignored); tests use a fresh in-memory SQLite database
+  each. Production uses PostgreSQL on Supabase, chosen with the `DATABASE_URL`
+  environment variable. Admin login sessions are still kept in memory.
+- **Hosting:** one Render web service (uvicorn) serving the API and the built frontend
 - **Calendar parsing:** icalendar + recurring-ical-events
 - **Excel export:** openpyxl
 - **Testing:** pytest, FastAPI TestClient; ESLint and TypeScript checks for the frontend
@@ -59,9 +64,12 @@ backend/
     auth.py         # login sessions, the session cookie, and require_admin
     admin_accounts.py  # admin usernames and password hashes (admins table)
     manage_admins.py   # command-line tool to add, remove, and list admins
-    main.py         # FastAPI app and routes
+    main.py         # FastAPI app and routes (development: fastapi dev app/main.py)
+    site.py         # production: the API under /api plus the built frontend
+    production.py   # the production server's entry point (uvicorn app.production:app)
   migrations/       # Alembic: env.py, and versions/ with one file per change to the tables
   alembic.ini       # Alembic settings
+  .env.example      # template for backend/.env (DATABASE_URL); .env itself is git-ignored
   tests/            # pytest suite, one file per module or API resource
     fixtures/       # small made-up .ics calendars (real ones hold student data)
 frontend/
@@ -76,6 +84,7 @@ frontend/
   scripts/
     seed-test-data.mjs  # loads 75 made-up swimmers and 3 practices a day
   vite.config.ts    # dev server; forwards /api/... to the backend on port 8000
+render.yaml         # Render Blueprint: how production is built and started
 ```
 
 ## Admin login
@@ -137,6 +146,9 @@ Accounts used to live in `backend/admins.json`. To copy them into the database
 Interactive docs are generated automatically at `/docs` while the server is
 running. Endpoints follow REST conventions: plural nouns name collections,
 an id selects one item, and the HTTP method is the action.
+
+The paths below are the API's own. Through Vite in development, and on the
+production site, they're all under `/api` (`/api/swimmers`, `/api/docs`).
 
 ### Swimmers
 | Method | Path | Does | Success |
@@ -360,4 +372,6 @@ In active development. Done: .ics parsing and conflict detection; the API for
 swimmers, practices, calendar uploads, assignments, lanes, lane titles, Excel
 export, and admin login, all covered by tests; the React frontend described
 under Features; and the database (SQLAlchemy, Alembic migrations, PostgreSQL on
-Supabase for production). Next: deploying the backend and frontend.
+Supabase for production); deployed on Render. Next: storing admin login
+sessions in the database, so logins survive restarts; then per-week overrides
+for meets and holidays.
