@@ -1,5 +1,5 @@
 import { formatTime, toMinutes } from '../time'
-import type { Practice } from '../types'
+import type { ClassBlock, Practice } from '../types'
 
 // 1 pixel per minute = 60 pixels per hour
 const PIXELS_PER_MINUTE = 1
@@ -26,6 +26,9 @@ function blockSize(height: number): BlockSize {
 
 type ScheduleViewProps = {
   practices: Practice[]
+  // Classes from one swimmer's calendar, drawn in their own color next to the
+  // practices (only when the schedule is filtered to that swimmer)
+  classes?: ClassBlock[]
   selectedPracticeId: number | null
   assignedCounts: Map<number, number> // practice_id -> number of swimmers assigned
   onSelectPractice: (practiceId: number) => void
@@ -37,32 +40,37 @@ type ScheduleViewProps = {
   emptyMessage?: string
 }
 
-// Puts overlapping practices in separate columns so they sit side by side
-// (e.g. Saturday's lift 8-9 and swim 7-8:45). Each practice goes in the
-// first column that is free by the time it starts.
-function assignColumns(practices: Practice[]) {
-  const sorted = [...practices].sort(
-    (a, b) => toMinutes(a.start_time) - toMinutes(b.start_time),
-  )
-  const columnEnds: number[] = [] // columnEnds[i] = when the last practice in column i ends
-  const columnOf = new Map<number, number>() // practice_id -> column
+// Anything drawn on the grid: a practice or a class. key is unique across both
+// kinds ('p3', 'c0'), since a practice and a class can have the same number.
+type GridItem = { key: string; start: number; end: number }
 
-  for (const practice of sorted) {
-    const start = toMinutes(practice.start_time)
-    let column = columnEnds.findIndex((end) => end <= start)
+// Puts overlapping blocks in separate columns so they sit side by side
+// (e.g. Saturday's lift 8-9 and swim 7-8:45, or a class that runs into a
+// practice). Each block goes in the first column that is free by the time it starts.
+function assignColumns(items: GridItem[]) {
+  const sorted = [...items].sort((a, b) => a.start - b.start)
+  const columnEnds: number[] = [] // columnEnds[i] = when the last block in column i ends
+  const columnOf = new Map<string, number>() // key -> column
+
+  for (const item of sorted) {
+    let column = columnEnds.findIndex((end) => end <= item.start)
     if (column === -1) {
       column = columnEnds.length
       columnEnds.push(0)
     }
-    columnEnds[column] = toMinutes(practice.end_time)
-    columnOf.set(practice.practice_id, column)
+    columnEnds[column] = item.end
+    columnOf.set(item.key, column)
   }
 
   return { columnOf, columnCount: Math.max(columnEnds.length, 1) }
 }
 
+const practiceKey = (practice: Practice) => `p${practice.practice_id}`
+const classKey = (index: number) => `c${index}`
+
 function ScheduleView({
   practices,
+  classes = [],
   selectedPracticeId,
   assignedCounts,
   onSelectPractice,
@@ -71,14 +79,27 @@ function ScheduleView({
   onBackgroundClick,
   emptyMessage = 'No practices on this day.',
 }: ScheduleViewProps) {
-  const startHours = practices.map((p) => Math.floor(toMinutes(p.start_time) / 60))
-  const endHours = practices.map((p) => Math.ceil(toMinutes(p.end_time) / 60))
+  // Practices and classes both decide the grid's hours and columns
+  const gridItems: GridItem[] = [
+    ...practices.map((p) => ({
+      key: practiceKey(p),
+      start: toMinutes(p.start_time),
+      end: toMinutes(p.end_time),
+    })),
+    ...classes.map((c, i) => ({
+      key: classKey(i),
+      start: toMinutes(c.start_time),
+      end: toMinutes(c.end_time),
+    })),
+  ]
+  const startHours = gridItems.map((item) => Math.floor(item.start / 60))
+  const endHours = gridItems.map((item) => Math.ceil(item.end / 60))
   const firstHour = Math.min(DEFAULT_FIRST_HOUR, ...startHours)
   const lastHour = Math.max(DEFAULT_LAST_HOUR, ...endHours)
 
   // [firstHour, firstHour + 1, ..., lastHour], one line per hour
   const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i)
-  const { columnOf, columnCount } = assignColumns(practices)
+  const { columnOf, columnCount } = assignColumns(gridItems)
 
   // How far down the grid a time of day is drawn
   function topFor(minutes: number) {
@@ -112,7 +133,7 @@ function ScheduleView({
           {practices.map((practice) => {
             const start = toMinutes(practice.start_time)
             const end = toMinutes(practice.end_time)
-            const column = columnOf.get(practice.practice_id) ?? 0
+            const column = columnOf.get(practiceKey(practice)) ?? 0
             const isSelected = practice.practice_id === selectedPracticeId
             const count = assignedCounts.get(practice.practice_id) ?? 0
             const height = (end - start) * PIXELS_PER_MINUTE
@@ -160,6 +181,43 @@ function ScheduleView({
                   </span>
                 )}
               </button>
+            )
+          })}
+
+          {/* Classes aren't buttons: there's nothing to do with one, and clicking
+              one counts as clicking the background (it isn't a .practice) */}
+          {classes.map((block, index) => {
+            const start = toMinutes(block.start_time)
+            const end = toMinutes(block.end_time)
+            const column = columnOf.get(classKey(index)) ?? 0
+            const height = (end - start) * PIXELS_PER_MINUTE
+            const size = blockSize(height)
+            const timeText = `${formatTime(start)} – ${formatTime(end)}`
+
+            return (
+              <div
+                key={classKey(index)}
+                className={`class-block size-${size}`}
+                title={`Class: ${block.name}\n${timeText}`}
+                style={{
+                  top: topFor(start),
+                  height,
+                  left: `${(column / columnCount) * 100}%`,
+                  width: `calc(${100 / columnCount}% - 4px)`,
+                }}
+              >
+                {size === 'full' || size === 'two-line' ? (
+                  <>
+                    <span className="practice-title">{block.name}</span>
+                    <span className="practice-time">{timeText}</span>
+                  </>
+                ) : (
+                  <span className="practice-line">
+                    <span className="practice-title">{block.name}</span>
+                    <span className="practice-time"> · {timeText}</span>
+                  </span>
+                )}
+              </div>
             )
           })}
         </div>

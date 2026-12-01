@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from app.ics_parser import (LOCAL_TZ, busy_blocks_for_week, load_calendar,
-                            monday_of, parse_calendar)
+from app.ics_parser import (LOCAL_TZ, busy_blocks_for_week, class_events_for_week,
+                            load_calendar, monday_of, parse_calendar)
 from app.intervals import overlapChecker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -151,6 +151,59 @@ def test_floating_times_are_treated_as_local():
     calendar = load_calendar(FIXTURES / "floating_times.ics")
     blocks = busy_blocks_for_week(calendar, WEEK_OF_NOV_9)
     assert blocks == [(local(11, 10, 10), local(11, 10, 11))]
+
+
+# ---------- class_events_for_week (classes with their names, for the calendar) ----------
+
+def sample_week_events():
+    calendar = load_calendar(FIXTURES / "sample_schedule.ics")
+    return class_events_for_week(calendar, WEEK_OF_NOV_9)
+
+
+def test_class_events_full_week_with_names():
+    assert sample_week_events() == [
+        (local(11, 9, 9), local(11, 9, 9, 50), "CS 101"),
+        (local(11, 10, 13), local(11, 10, 14, 15), "MATH 210"),
+        (local(11, 11, 9), local(11, 11, 9, 50), "CS 101"),
+        (local(11, 12, 13), local(11, 12, 14, 15), "MATH 210"),
+        (local(11, 12, 15), local(11, 12, 15, 30), "Advising Meeting"),
+    ]
+
+
+def test_class_events_match_busy_blocks():
+    # Same classes, same times: busy_blocks_for_week is the same list
+    # with the names left off, so the conflict check and the calendar agree.
+    assert [(start, end) for start, end, _ in sample_week_events()] == sample_week()
+
+
+def test_class_events_skip_all_day_events():
+    # The Wednesday holiday is not a class, so it doesn't show on the calendar
+    names = [name for _, _, name in sample_week_events()]
+    assert "No Classes - Holiday" not in names
+
+
+def test_class_events_floating_times_keep_their_name():
+    calendar = load_calendar(FIXTURES / "floating_times.ics")
+    assert class_events_for_week(calendar, WEEK_OF_NOV_9) == [
+        (local(11, 10, 10), local(11, 10, 11), "BIO 150"),
+    ]
+
+
+def test_class_event_without_a_summary_is_called_class():
+    # SUMMARY is optional in .ics files. A class with no name still shows up.
+    data = (b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n"
+            b"BEGIN:VEVENT\r\nUID:noname@test\r\n"
+            b"DTSTART;TZID=America/Indiana/Indianapolis:20261110T080000\r\n"
+            b"DTEND;TZID=America/Indiana/Indianapolis:20261110T090000\r\n"
+            b"END:VEVENT\r\nEND:VCALENDAR\r\n")
+    assert class_events_for_week(parse_calendar(data), WEEK_OF_NOV_9) == [
+        (local(11, 10, 8), local(11, 10, 9), "Class"),
+    ]
+
+
+def test_class_events_empty_calendar():
+    data = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nEND:VCALENDAR\r\n"
+    assert class_events_for_week(parse_calendar(data), WEEK_OF_NOV_9) == []
 
 
 # ---------- parser + overlapChecker together ----------

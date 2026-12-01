@@ -11,6 +11,7 @@ import {
   getPractices,
   getCurrentAdmin,
   getPracticeSwimmers,
+  getSwimmerClasses,
   getSwimmers,
   logout,
   saveLaneTitles,
@@ -36,6 +37,7 @@ import SwimmerPanel from './components/SwimmerPanel'
 import { LANES } from './labels'
 import { toDateString } from './time'
 import type {
+  ClassBlock,
   Day,
   LaneTitle,
   PanelMode,
@@ -91,6 +93,12 @@ function App() {
   const [selectedPracticeId, setSelectedPracticeId] = useState<number | null>(null)
   // The swimmer picked in the search under the schedule, or null to show every practice
   const [filterSwimmerId, setFilterSwimmerId] = useState<number | null>(null)
+  // That swimmer's classes for the whole current week, drawn next to their practices.
+  // swimmerId says whose they are, so a different swimmer's never show while loading.
+  const [filterClasses, setFilterClasses] = useState<{
+    swimmerId: number
+    classes: ClassBlock[]
+  } | null>(null)
   // Clicked once = 'assign', double-clicked = 'lanes'
   const [practiceView, setPracticeView] = useState<'assign' | 'lanes'>('assign')
   // Lane spots for one practice (swimmer_id -> lane), loaded when its lanes open.
@@ -223,6 +231,35 @@ function App() {
     }
   }, [selectedPracticeId, conflictsVersion])
 
+  // Load the filtered swimmer's classes when a swimmer is picked, and again
+  // when swimmers change (conflictsVersion), so a new calendar upload shows up.
+  // One request covers the whole week; the day tabs just pick out their day.
+  useEffect(() => {
+    if (filterSwimmerId === null) {
+      return
+    }
+    let ignore = false
+
+    async function loadClasses(swimmerId: number) {
+      try {
+        // The current week, the same week the conflicts check uses
+        const classes = await getSwimmerClasses(swimmerId, toDateString(new Date()))
+        if (!ignore) {
+          setFilterClasses({ swimmerId, classes })
+        }
+      } catch (err) {
+        if (!ignore) {
+          setError(errorMessage(err))
+        }
+      }
+    }
+
+    loadClasses(filterSwimmerId)
+    return () => {
+      ignore = true
+    }
+  }, [filterSwimmerId, conflictsVersion])
+
   // Load the selected practice's lanes whenever its lanes view opens.
   useEffect(() => {
     if (selectedPracticeId === null || practiceView !== 'lanes') {
@@ -292,6 +329,13 @@ function App() {
       : practices.filter((practice) =>
           (assignments.get(practice.practice_id) ?? []).includes(filterSwimmer.swimmer_id),
         )
+
+  // The filtered swimmer's classes on the selected day. None when the schedule
+  // shows everyone, or while a newly picked swimmer's classes are still loading.
+  const scheduleClasses =
+    filterSwimmer !== null && filterClasses?.swimmerId === filterSwimmer.swimmer_id
+      ? filterClasses.classes.filter((block) => block.day === selectedDay)
+      : []
 
   // What the right side and the bottom panel are showing right now
   const mode: PanelMode =
@@ -782,6 +826,7 @@ function App() {
         <div className="schedule-column">
           <ScheduleView
             practices={schedulePractices}
+            classes={scheduleClasses}
             selectedPracticeId={selectedPracticeId}
             assignedCounts={assignedCounts}
             onSelectPractice={handleSelectPractice}
@@ -791,7 +836,9 @@ function App() {
             emptyMessage={
               filterSwimmer === null
                 ? undefined
-                : `${filterSwimmer.first_name} has no practices on this day.`
+                : scheduleClasses.length === 0
+                  ? `${filterSwimmer.first_name} has no practices or classes on this day.`
+                  : `${filterSwimmer.first_name} has no practices on this day.`
             }
           />
           <ScheduleFilter

@@ -11,7 +11,8 @@ type ScheduleFilterProps = {
 }
 
 // The search box under the schedule. Picking a swimmer filters the schedule
-// down to the practices they're assigned to, on every day tab.
+// down to the practices they're assigned to, on every day tab, and shows
+// their classes from their uploaded calendar alongside.
 function ScheduleFilter({ swimmers, selectedSwimmer, onSelect }: ScheduleFilterProps) {
   const [search, setSearch] = useState('')
 
@@ -20,7 +21,11 @@ function ScheduleFilter({ swimmers, selectedSwimmer, onSelect }: ScheduleFilterP
     return (
       <div className="schedule-filter">
         <span className="schedule-filter-label">
-          Showing practices for <strong>{fullName(selectedSwimmer)}</strong>
+          Showing practices and <span className="schedule-filter-classes">classes</span> for{' '}
+          <strong>{fullName(selectedSwimmer)}</strong>
+          {!selectedSwimmer.has_schedule && (
+            <span className="schedule-filter-note">No class schedule uploaded yet.</span>
+          )}
         </span>
         <button className="button small" onClick={() => onSelect(null)}>
           Show all

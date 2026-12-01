@@ -38,6 +38,14 @@ export interface PracticeConflicts {
   conflict: number[]
   unknown: number[]
 }
+// One class from a swimmer's uploaded calendar (GET /swimmers/{id}/classes)
+export interface ClassBlock {
+  day: Day
+  start_time: string // "HH:MM:SS"
+  end_time: string
+  name: string
+}
+
 // Where a swimmer stands for the selected practice (from the conflicts endpoint)
 export type SwimmerStatus = 'available' | 'conflict' | 'unknown'
 
