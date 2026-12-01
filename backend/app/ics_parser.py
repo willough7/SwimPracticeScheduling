@@ -30,12 +30,16 @@ def monday_of(day):
     return day - timedelta(days=day.weekday())
 
 
-def busy_blocks_for_week(calendar, week_start):
-    """Return a sorted list of (start, end, name) for every timed event that week."""
+def class_events_for_week(calendar, week_start):
+    """Return a sorted list of (start, end, name) for every timed event that week.
+
+    This is what the calendar draws. busy_blocks_for_week is the same list
+    without the names, so the conflict check and the calendar always agree.
+    """
     week_end = week_start + timedelta(days=7)
     events = recurring_ical_events.of(calendar).between(week_start, week_end)
 
-    blocks = []
+    classes = []
     for event in events:
         start = event["DTSTART"].dt
 
@@ -58,10 +62,18 @@ def busy_blocks_for_week(calendar, week_start):
             start = start.replace(tzinfo=LOCAL_TZ)
             end = end.replace(tzinfo=LOCAL_TZ)
 
-        blocks.append((start, end))
+        # SUMMARY (the event's title) is optional in .ics files
+        name = str(event.get("SUMMARY", "")).strip() or "Class"
 
-    blocks.sort()
-    return blocks
+        classes.append((start, end, name))
+
+    classes.sort()
+    return classes
+
+
+def busy_blocks_for_week(calendar, week_start):
+    """Return a sorted list of (start, end) for every timed event that week."""
+    return [(start, end) for start, end, _ in class_events_for_week(calendar, week_start)]
 
 
 def main():

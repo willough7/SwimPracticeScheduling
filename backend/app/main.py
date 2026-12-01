@@ -5,11 +5,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.schemas import (SwimmerCreate, SwimmerOut, PracticeCreate, PracticeOut, PracticeConflictsOut,
+                         ClassBlockOut,
                          LaneUpdate, LanePlacementOut, LoginRequest, AdminOut,
                          AdminCreate, PasswordChange, AdminAccountOut, LaneTitleData)
 from app.db import get_db
 from app.models import Swimmer, Practice, Day, Assignment, LaneTitle
-from app.ics_parser import parse_calendar, monday_of
+from app.ics_parser import parse_calendar, monday_of, class_events_for_week
 from app.conflicts import get_swimmers_status_for_practice
 from app.export import build_week_workbook
 from app import admin_accounts
@@ -194,6 +195,22 @@ async def upload_schedule(swimmer_id: int, file: UploadFile, db: Session = Depen
     db.commit()
 
     return swimmer_to_swimmerout(swimmer)
+
+# The swimmer's classes for one week, for the calendar to draw next to their
+# practices. Like the conflicts endpoint, any date in the week works. A swimmer
+# with no calendar gets [] (the frontend uses has_schedule to say why).
+# No login needed: swimmers use this to see their own week.
+@app.get("/swimmers/{swimmer_id}/classes", response_model=list[ClassBlockOut])
+def get_swimmer_classes(swimmer_id: int, week: date, db: Session = Depends(get_db)):
+    swimmer = find_swimmer(db, swimmer_id)
+    if (swimmer.ics_data is None):
+        return []
+
+    calendar = parse_calendar(swimmer.ics_data)
+    return [
+        ClassBlockOut(day=start.isoweekday(), start_time=start.time(), end_time=end.time(), name=name)
+        for start, end, name in class_events_for_week(calendar, monday_of(week))
+    ]
 
 @app.post("/practices", status_code=201, response_model=PracticeOut, dependencies=[Depends(require_admin)])
 def create_practice(data: PracticeCreate, db: Session = Depends(get_db)):

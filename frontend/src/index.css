@@ -14,6 +14,10 @@
   --accent-text: #f0607f; /* crimson lightened enough to read as text on dark */
   --accent-bg: rgba(178, 10, 56, 0.18); /* crimson tint behind selected/highlighted things */
   --accent-border: rgba(240, 96, 127, 0.45);
+  /* A swimmer's classes on the schedule: a cool blue, so they never look like a (crimson) practice */
+  --class: #5b8def;
+  --class-bg: rgba(91, 141, 239, 0.16);
+  --class-border: rgba(91, 141, 239, 0.5);
 
   --shadow:
     rgba(0, 0, 0, 0.5) 0 10px 15px -3px, rgba(0, 0, 0, 0.3) 0 4px 6px -2px;

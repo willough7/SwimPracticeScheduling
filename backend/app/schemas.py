@@ -39,6 +39,15 @@ class PracticeConflictsOut(BaseModel):
     conflict: list[int]
     unknown: list[int]
 
+# One class from a swimmer's uploaded calendar, for drawing on the schedule.
+# day matches Practice.day (1 = Monday ... 7 = Sunday), so the frontend can
+# show a day tab's classes the same way it shows that day's practices.
+class ClassBlockOut(BaseModel):
+    day: Day
+    start_time: time
+    end_time: time
+    name: str
+
 
 class LaneUpdate(BaseModel):
     # A lane number from 1 to LANE_COUNT, or None to take the swimmer out of their lane

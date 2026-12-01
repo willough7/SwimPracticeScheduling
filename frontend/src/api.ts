@@ -1,4 +1,5 @@
 import type {
+  ClassBlock,
   Day,
   LanePlacement,
   LaneTitle,
@@ -143,6 +144,12 @@ export function getPracticeSwimmers(practiceId: number) {
 
 export function getSwimmerPractices(swimmerId: number) {
   return request<Practice[]>(`/swimmers/${swimmerId}/practices`)
+}
+
+// The swimmer's classes for the week containing `week` ("YYYY-MM-DD"), every day of it.
+// [] if they haven't uploaded a calendar (check has_schedule to tell why).
+export function getSwimmerClasses(swimmerId: number, week: string) {
+  return request<ClassBlock[]>(`/swimmers/${swimmerId}/classes?week=${week}`)
 }
 
 // Lanes
